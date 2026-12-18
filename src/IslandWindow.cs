@@ -1,0 +1,722 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Media;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+
+namespace Island
+{
+    /// The black island at the top of the screen: compact live activity, expands on click.
+    internal class IslandWindow : Window
+    {
+        enum Kind { Clock, Music, Timer, Charging, Alert, Toast, LowBattery, Bar }
+        enum Tab { Music, Notes, System, Battery }
+
+        readonly Media media; readonly Stats stats; readonly Settings settings;
+        readonly Border pill;
+        readonly Grid compactHost = new Grid(), expandedHost = new Grid();
+        readonly ContentControl body = new ContentControl();
+        readonly StackPanel tabsRow = new StackPanel { Orientation = Orientation.Horizontal };
+        readonly DispatcherTimer collapseTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.6) };
+        readonly DispatcherTimer fastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        const double ExpandedW = 500;
+
+        bool expanded; Kind kind = (Kind)(-1); Tab tab = Tab.Music;
+        DateTime transientUntil = DateTime.MinValue; Kind transientKind; string alertText = "";
+        bool wasOnAc; int lastLowWarn = 101;
+        // notification banners
+        readonly Queue<Toast> toasts = new Queue<Toast>(); Toast toast;
+        public event Action<Toast> ToastClicked;
+        public event Action ControlCentreRequested;
+
+        // focus timer
+        int timerTotal = 25 * 60, timerLeft = 25 * 60; bool timerRunning;
+
+        // live references updated every tick
+        TextBlock cValue, cLabel; Border cArt; readonly List<Rectangle> eqBars = new List<Rectangle>();
+        Action refreshBody;
+
+        public IslandWindow(Media media, Stats stats, Settings settings)
+        {
+            this.media = media; this.stats = stats; this.settings = settings;
+            live = new LiveVideo(this);
+            vid = new IslandVideo(this);
+            vid.Clicked += () => { media.Toggle(); refreshBody?.Invoke(); };
+            fastTimer.Tick += (s, e) => { if (expanded && tab == Tab.Music) refreshBody?.Invoke(); };
+            WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
+            Topmost = true; ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize;
+            Width = 560; Height = 660; Top = 0;
+            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
+            Title = "Island";
+
+            pill = new Border
+            {
+                Background = Brushes.Black, CornerRadius = new CornerRadius(18), Width = 220, Height = 36,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 8, 0, 0), ClipToBounds = true, Cursor = System.Windows.Input.Cursors.Hand
+            };
+            var layers = new Grid();
+            layers.Children.Add(compactHost);
+            layers.Children.Add(expandedHost);
+            pill.Child = layers;
+            Content = new Grid { Children = { pill } };
+
+            BuildExpandedFrame();
+            expandedHost.Visibility = Visibility.Collapsed;
+            // the open island's contents keep one fixed width: the growing pill just reveals them, with no re-layout every frame
+            expandedHost.Width = ExpandedW; expandedHost.HorizontalAlignment = HorizontalAlignment.Center; expandedHost.VerticalAlignment = VerticalAlignment.Top;
+
+            pill.MouseLeftButtonUp += (s, e) =>
+            {
+                if (kind == Kind.Toast) return;   // the notification card handles its own clicks
+                if (kind == Kind.Bar) { SetHiddenIsland(false); return; }
+                if (!expanded) Expand();
+            };
+            var menu = new ContextMenu();
+            var hideItem = new MenuItem();
+            hideItem.Click += (s, e) => SetHiddenIsland(!settings.IslandHidden);
+            menu.Opened += (s, e) => hideItem.Header = settings.IslandHidden ? "Show the island" : "Hide the island";
+            var ccItem = new MenuItem { Header = "Control Centre" };
+            ccItem.Click += (s, e) => { Collapse(); ControlCentreRequested?.Invoke(); };
+            menu.Items.Add(ccItem);
+            menu.Items.Add(hideItem);
+            pill.ContextMenu = menu;
+            pill.MouseEnter += BarEnter; pill.MouseLeave += BarLeave;
+            pill.MouseEnter += (s, e) => collapseTimer.Stop();
+            pill.MouseLeave += (s, e) => { if (expanded) collapseTimer.Start(); };
+            collapseTimer.Tick += (s, e) => { collapseTimer.Stop(); Collapse(); };
+
+            SourceInitialized += (s, e) => Native.MakeOverlay(new WindowInteropHelper(this).Handle);
+            Power.Sample(); wasOnAc = Power.OnAc;
+        }
+
+        // ---------- tick ----------
+        public void Tick()
+        {
+            if (timerRunning && timerLeft > 0)
+            {
+                timerLeft--;
+                if (timerLeft == 0) { timerRunning = false; ShowTransient(Kind.Alert, 8, "Time's up"); SystemSounds.Asterisk.Play(); }
+            }
+            if (Power.OnAc && !wasOnAc) ShowTransient(Kind.Charging, 5, "");
+            wasOnAc = Power.OnAc;
+            // low battery warnings at 20% and 10%, like a phone
+            if (Power.OnAc) lastLowWarn = 101;
+            else if (Power.HasBattery && (Power.Percent <= 10 && lastLowWarn > 10 || Power.Percent <= 20 && lastLowWarn > 20))
+            { lastLowWarn = Power.Percent <= 10 ? 10 : 20; ShowTransient(Kind.LowBattery, 6, "Low battery"); }
+
+            // notification banners: keep the current one while the mouse is on it, then show the next
+            if (kind == Kind.Toast && (pill.IsMouseOver || typing || pill.ContextMenu?.IsOpen == true) && DateTime.Now > transientUntil.AddSeconds(-1)) transientUntil = DateTime.Now.AddSeconds(1.5);
+            if (DateTime.Now >= transientUntil && toasts.Count > 0 && !expanded) { toast = toasts.Dequeue(); ShowTransient(Kind.Toast, toast.Seconds == 0 ? 3600 : toast.Seconds, ""); }
+
+            Kind want;
+            if (DateTime.Now < transientUntil) want = transientKind;
+            else if (settings.IslandHidden) want = Kind.Bar;
+            else if (media.Playing) want = Kind.Music;
+            else if (timerRunning) want = Kind.Timer;
+            else want = Kind.Clock;
+            if (want != kind) { kind = want; BuildCompact(); }
+            UpdateCompact();
+            SetEq(media.Playing);
+            if (expanded) refreshBody?.Invoke();
+        }
+
+        void ShowTransient(Kind k, int seconds, string text) { transientKind = k; alertText = text; transientUntil = DateTime.Now.AddSeconds(seconds); kind = (Kind)(-1); }
+
+        // ---------- compact ----------
+        void BuildCompact()
+        {
+            compactHost.Children.Clear(); eqBars.Clear(); cArt = null;
+            if (kind == Kind.Toast && toast != null) { BuildToast(); return; }
+            if (kind == Kind.Bar) { BuildBar(); return; }
+            var g = new Grid { Height = 36, Margin = new Thickness(8, 0, 14, 0) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            cLabel = UI.Text("", 13, UI.Grey); cLabel.MaxWidth = 170;
+            cValue = UI.Text("", 15, UI.White, true);
+            double w = 230;
+            switch (kind)
+            {
+                case Kind.Clock:
+                    cLabel.Margin = new Thickness(8, 0, 0, 0);
+                    left.Children.Add(cLabel);
+                    w = 220; break;
+                case Kind.Music:
+                    cArt = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(6), Background = UI.Br(UI.Purple), ClipToBounds = true };
+                    left.Children.Add(cArt);
+                    cLabel.Margin = new Thickness(8, 0, 0, 0); left.Children.Add(cLabel);
+                    w = 300; break;
+                case Kind.Timer:
+                    left.Children.Add(UI.Badge(Glyph.Timer, UI.Orange, "#000", 22, 7, 14));
+                    cLabel.Margin = new Thickness(8, 0, 0, 0); left.Children.Add(cLabel);
+                    cValue.Foreground = UI.Br(UI.Orange); break;
+                case Kind.Charging:
+                    left.Children.Add(UI.Badge(Glyph.Bolt, UI.Green, "#000", 22, 7, 14));
+                    cLabel.Margin = new Thickness(8, 0, 0, 0); left.Children.Add(cLabel);
+                    cValue.Foreground = UI.Br(UI.Green); break;
+                case Kind.Alert:
+                    left.Children.Add(UI.Badge(Glyph.Timer, UI.Red, "#000", 22, 7, 14));
+                    cLabel.Margin = new Thickness(8, 0, 0, 0); left.Children.Add(cLabel);
+                    cValue.Foreground = UI.Br(UI.Red); break;
+                case Kind.LowBattery:
+                    var b = UI.Battery(Power.Percent, false, false, 28); b.Margin = new Thickness(4, 0, 0, 0);
+                    left.Children.Add(b);
+                    cLabel.Margin = new Thickness(10, 0, 0, 0); left.Children.Add(cLabel);
+                    cValue.Foreground = UI.Br(UI.Red); w = 250; break;
+            }
+            g.Children.Add(left);
+            FrameworkElement right = kind == Kind.Music ? Eq() : (FrameworkElement)cValue;
+            right.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(right, 1); g.Children.Add(right);
+            compactHost.Children.Add(g);
+            if (!expanded) Animate(w, 36, 18);
+        }
+
+        void UpdateCompact()
+        {
+            var now = DateTime.Now;
+            switch (kind)
+            {
+                case Kind.Clock:
+                    cLabel.Text = now.ToString("ddd d MMM");
+                    cValue.Text = UI.Clock(now);
+                    break;
+                case Kind.Music:
+                    cLabel.Text = string.IsNullOrEmpty(media.Title) ? "Now playing" : media.Title;
+                    if (cArt != null) cArt.Child = media.Art != null ? new Image { Source = media.Art, Stretch = Stretch.UniformToFill } : UI.Icon(Glyph.Music, "#000", 14, 2.4);
+                    break;
+                case Kind.Timer: cLabel.Text = "Focus"; cValue.Text = Fmt(timerLeft); break;
+                case Kind.Charging: cLabel.Text = "Charging"; cValue.Text = Power.Percent + "%"; break;
+                case Kind.Alert: cLabel.Text = alertText; cValue.Text = "0:00"; break;
+                case Kind.LowBattery: cLabel.Text = "Low battery"; cValue.Text = Power.Percent + "%"; break;
+            }
+        }
+
+        /// A notification banner: the island grows into the notification card.
+        void BuildToast()
+        {
+            var t = toast;
+            pill.ToolTip = null;
+            var card = NoteCard.Build(t, Notes, 404, true, EndToast, InputFocus);
+            var host = new Border { Padding = new Thickness(18, 14, 18, 16), Child = card };
+            compactHost.Children.Add(host);
+            host.Measure(new Size(440, double.PositiveInfinity));
+            double h = Math.Ceiling(host.DesiredSize.Height);
+            if (!expanded) Animate(440, h, 28);
+            if (SystemParameters.ClientAreaAnimation)
+                host.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { BeginTime = TimeSpan.FromMilliseconds(90) });
+        }
+
+        void EndToast() { transientUntil = DateTime.MinValue; toast = null; typing = false; kind = (Kind)(-1); Tick(); }
+
+        bool typing;
+        /// Typing a reply: the island must accept keys for a moment (it normally never takes focus).
+        void InputFocus(bool on)
+        {
+            var h = new WindowInteropHelper(this).Handle;
+            if (h == IntPtr.Zero || typing == on) return;
+            typing = on;
+            Native.SetNoActivate(h, !on);
+            if (on) { Native.Focus(h); Activate(); }
+        }
+
+        /// Notifications from Windows (the Notifications tab and the banners use this).
+        public Notifications Notes;
+
+        /// The list changed: refresh the Notifications tab if it is showing (not while the user is typing a reply).
+        public void NotesChanged() { if (expanded && tab == Tab.Notes && !typing) ShowTab(); }
+
+        /// Hidden: the island shrinks to a small bar at the top; clicking the bar brings it back.
+        /// Notifications and alerts still show, then it goes back to the bar.
+        void BuildBar()
+        {
+            var line = new Border { Width = 64, Height = 4, CornerRadius = new CornerRadius(2), Background = UI.Br("#8CFFFFFF"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var host = new Grid { Background = Brushes.Transparent, Children = { line } };
+            pill.ToolTip = UI.Tip("Show the island");
+            compactHost.Children.Add(host);
+            if (!expanded) Animate(100, 12, 6);
+        }
+        void BarEnter(object s, System.Windows.Input.MouseEventArgs e) { if (kind == Kind.Bar && !expanded) Animate(130, 16, 8); }
+        void BarLeave(object s, System.Windows.Input.MouseEventArgs e) { if (kind == Kind.Bar && !expanded) Animate(100, 12, 6); }
+
+        public void SetHiddenIsland(bool hide)
+        {
+            settings.IslandHidden = hide; settings.Save();
+            if (hide) Collapse();
+            pill.ToolTip = null;
+            kind = (Kind)(-1); Tick();
+        }
+
+        /// Stay above everything, full-screen apps included.
+        public void KeepOnTop() { var h = new WindowInteropHelper(this).Handle; if (h != IntPtr.Zero) Native.RaiseTopmost(h); }
+
+        /// Preview switch: open the expanded island straight away.
+        public void ExpandForTest(bool notes = false) { if (!expanded) Expand(); if (notes) { tab = Tab.Notes; ShowTab(); } }
+
+        /// Queue a notification banner.
+        public void ShowToast(Toast t)
+        {
+            toasts.Enqueue(t);
+            if (kind != Kind.Toast && !expanded) Tick();
+        }
+
+        FrameworkElement Eq()
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, Height = 16 };
+            for (int i = 0; i < 4; i++)
+            {
+                var r = new Rectangle { Width = 3, Height = 6, RadiusX = 1.5, RadiusY = 1.5, Fill = UI.Br(UI.Purple), Margin = new Thickness(i == 0 ? 0 : 3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                eqBars.Add(r); sp.Children.Add(r);
+            }
+            eqPlaying = null;
+            return sp;
+        }
+
+        bool? eqPlaying;
+        void SetEq(bool playing)
+        {
+            if (eqPlaying == playing) return;
+            eqPlaying = playing;
+            for (int i = 0; i < eqBars.Count; i++)
+            {
+                var r = eqBars[i];
+                if (playing && SystemParameters.ClientAreaAnimation)
+                {
+                    var a = new DoubleAnimation(4, 16, TimeSpan.FromMilliseconds(420 + i * 90)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromMilliseconds(i * 110) };
+                    r.BeginAnimation(HeightProperty, a);
+                }
+                else { r.BeginAnimation(HeightProperty, null); r.Height = 6; }
+            }
+        }
+
+        // ---------- expanded ----------
+        void BuildExpandedFrame()
+        {
+            var root = new DockPanel { Margin = new Thickness(18, 16, 18, 16), LastChildFill = true };
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
+            var collapse = UI.RoundButton(Glyph.Up, UI.Card, UI.Grey, 32, Collapse, "Collapse");
+            DockPanel.SetDock(collapse, Dock.Right);
+            header.Children.Add(collapse);
+            var hide = UI.RoundButton("M5 12h14", UI.Card, UI.Grey, 32, () => SetHiddenIsland(true), "Hide the island (it becomes a small bar)");
+            hide.Margin = new Thickness(0, 0, 6, 0);
+            DockPanel.SetDock(hide, Dock.Right);
+            header.Children.Add(hide);
+            var cc = UI.RoundButton("M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", UI.Card, UI.Grey, 32, () => { Collapse(); ControlCentreRequested?.Invoke(); }, "Control Centre");
+            cc.Margin = new Thickness(0, 0, 6, 0);
+            DockPanel.SetDock(cc, Dock.Right);
+            header.Children.Add(cc);
+            header.Children.Add(tabsRow);
+            DockPanel.SetDock(header, Dock.Top);
+            root.Children.Add(header);
+            root.Children.Add(body);
+            expandedHost.Children.Add(root);
+        }
+
+        void BuildTabs()
+        {
+            tabsRow.Children.Clear();
+            var defs = new (Tab t, string icon, string color, string tip)[]
+            {
+                (Tab.Music, Glyph.Music, UI.Purple, "Now playing"), (Tab.Notes, Glyph.Bell, UI.Red, "Notifications"),
+                (Tab.System, Glyph.Pulse, UI.Yellow, "System"), (Tab.Battery, Glyph.Bolt, UI.Green, "Battery")
+            };
+            foreach (var d in defs)
+            {
+                bool on = d.t == tab;
+                var b = UI.RoundButton(d.icon, on ? d.color : UI.Card, on ? "#000" : UI.Grey, 32, () => { tab = d.t; ShowTab(); }, d.tip);
+                b.Margin = new Thickness(0, 0, 6, 0);
+                tabsRow.Children.Add(b);
+            }
+        }
+
+        void Expand()
+        {
+            tab = kind switch
+            {
+                Kind.Music => Tab.Music, Kind.Timer => Tab.Notes, Kind.Alert => Tab.Notes, Kind.Toast => Tab.Notes, Kind.Charging => Tab.Battery,
+                _ => media.HasSession ? Tab.Music : Tab.System
+            };
+            expanded = true;
+            CompositionTarget.Rendering -= OnFrame; CompositionTarget.Rendering += OnFrame;
+            compactHost.Visibility = Visibility.Collapsed; expandedHost.Visibility = Visibility.Visible;
+            FadeIn(expandedHost, 60);
+            ShowTab();
+        }
+
+        void Collapse()
+        {
+            if (!expanded) return;
+            expanded = false; refreshBody = null; live.Stop(); fastTimer.Stop(); leaveBody?.Invoke(); leaveBody = null; seekNow = null;
+            CompositionTarget.Rendering -= OnFrame;
+            expandedHost.Visibility = Visibility.Collapsed; compactHost.Visibility = Visibility.Visible;
+            FadeIn(compactHost, 80);
+            kind = (Kind)(-1); Tick();
+        }
+
+        void ShowTab()
+        {
+            BuildTabs();
+            live.Stop(); leaveBody?.Invoke(); leaveBody = null; seekNow = null;
+            switch (tab)
+            {
+                case Tab.Music: body.Content = MusicView(); break;
+                case Tab.Notes: body.Content = NotesView(); break;
+                case Tab.System: body.Content = SystemView(); break;
+                case Tab.Battery: body.Content = BatteryView(); break;
+            }
+            refreshBody?.Invoke();
+            fastTimer.IsEnabled = tab == Tab.Music;
+            Relayout();
+        }
+
+        /// Size the expanded island to fit what the current tab shows.
+        void Relayout()
+        {
+            if (!expanded) return;
+            UpdateLayout();   // apply pending size changes first, or the measurement below is stale
+            body.Measure(new Size(ExpandedW - 36, double.PositiveInfinity));
+            double h = 16 + 32 + 14 + body.DesiredSize.Height + 18;
+            Animate(ExpandedW, Math.Ceiling(h), 30);
+        }
+
+        // ---------- mini player ----------
+        readonly LiveVideo live;
+        bool? lastVideo;
+
+        FrameworkElement MusicView()
+        {
+            const double W = ExpandedW - 36;
+
+            // ---- the picture: VLC's engine plays the same file muted, synced to the player; else a live mirror ----
+            var videoNote = UI.Text("", 12, UI.Grey); videoNote.HorizontalAlignment = HorizontalAlignment.Center; videoNote.VerticalAlignment = VerticalAlignment.Center;
+            videoNote.TextAlignment = TextAlignment.Center; videoNote.TextWrapping = TextWrapping.Wrap; videoNote.TextTrimming = TextTrimming.None;
+            var bigPlay = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Background = UI.Br("#8C000000"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = UI.Icon(Glyph.Play, UI.White, 26, 2, true), Opacity = 0, IsHitTestVisible = false };
+            var videoBox = new Grid { Height = 261, Background = Brushes.Black, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = UI.Tip("Play / pause") };
+            videoBox.Children.Add(videoNote); videoBox.Children.Add(bigPlay);
+            videoBox.SizeChanged += (s, e) => videoBox.Clip = new RectangleGeometry(new Rect(e.NewSize), 18, 18);
+            videoBox.MouseLeftButtonUp += (s, e) => { e.Handled = true; media.Toggle(); refreshBody?.Invoke(); };
+            var videoWrap = new Border { Child = videoBox, Margin = new Thickness(0, 0, 0, 16) };
+            live.Box = videoBox; live.Aspect = () => media.VideoAspect;
+
+            vid.Box = videoBox; vidOn = false;
+            leaveBody = () => { vid.Stop(); vidOn = false; };
+
+            // ---- title row: artwork (music), title / subtitle, open-in-app ----
+            var art = new Border { Width = 56, Height = 56, CornerRadius = new CornerRadius(12), Background = UI.Br(UI.Purple), ClipToBounds = true, Margin = new Thickness(0, 0, 14, 0) };
+            var title = UI.Text("", 17, UI.White, true);
+            var sub = UI.Text("", 13, UI.Grey);
+            var info = UI.Col(2, title, sub); info.VerticalAlignment = VerticalAlignment.Center;
+            var openBtn = Ghost(Glyph.Open, 34, 16, () => media.OpenApp(), "Open in the player");
+            openBtn.Margin = new Thickness(10, 0, 0, 0);
+            var head = new DockPanel();
+            DockPanel.SetDock(art, Dock.Left); DockPanel.SetDock(openBtn, Dock.Right);
+            head.Children.Add(art); head.Children.Add(openBtn); head.Children.Add(info);
+
+            // ---- position ----
+            var seek = new SeekBar { Margin = new Thickness(0, 16, 0, 0) };
+            seek.Seek += f => { if (media.Duration > 0) media.SeekTo(f * media.Duration); };
+
+            // ---- transport: evenly spaced, big play in the middle ----
+            var playIcon = new ContentControl { Content = UI.Icon(Glyph.Pause, "#000", 22, 2, true) };
+            var playBtn = new Border { Width = 58, Height = 58, CornerRadius = new CornerRadius(29), Background = UI.Br(UI.White), Child = playIcon, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = UI.Tip("Play / pause"), RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1) };
+            playBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; Press(playBtn, 0.9); };
+            playBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; Press(playBtn, 1); media.Toggle(); refreshBody?.Invoke(); };
+            playBtn.MouseLeave += (s, e) => Press(playBtn, 1);
+            var back = Ghost(Glyph.Back10, 42, 21, () => media.Skip(-10), "Back 10 seconds");
+            var prev = Ghost(Glyph.Prev, 46, 24, () => media.Prev(), "Previous", true);
+            var next = Ghost(Glyph.Next, 46, 24, () => media.Next(), "Next", true);
+            var fwd = Ghost(Glyph.Fwd10, 42, 21, () => media.Skip(10), "Forward 10 seconds");
+            var transport = new System.Windows.Controls.Primitives.UniformGrid { Columns = 5, Rows = 1, Margin = new Thickness(6, 8, 6, 0) };
+            foreach (var c in new FrameworkElement[] { back, prev, playBtn, next, fwd }) { c.HorizontalAlignment = HorizontalAlignment.Center; c.VerticalAlignment = VerticalAlignment.Center; transport.Children.Add(c); }
+
+            // ---- volume: quiet icon, thin slider, loud icon ----
+            var vol = new ThinSlider { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
+            vol.Changed += v => media.SetAppVolume(v);
+            var volLow = UI.Icon("M4 9h4l5-4v14l-5-4H4z", UI.Grey, 14, 2.2); volLow.VerticalAlignment = VerticalAlignment.Center;
+            var volHigh = UI.Icon("M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19.5 5.5a9 9 0 0 1 0 13", UI.Grey, 16, 2.2); volHigh.VerticalAlignment = VerticalAlignment.Center;
+            var volRow = new DockPanel { Margin = new Thickness(4, 14, 4, 0), ToolTip = UI.Tip("Volume of this app") };
+            DockPanel.SetDock(volLow, Dock.Left); DockPanel.SetDock(volHigh, Dock.Right);
+            volRow.Children.Add(volLow); volRow.Children.Add(volHigh); volRow.Children.Add(vol);
+
+            // ---- VLC web remote offer ----
+            var setupText = UI.Text("Turn on VLC's web remote for the seek bar, exact position, artwork and the video in here.", 12, UI.Grey);
+            setupText.TextWrapping = TextWrapping.Wrap; setupText.TextTrimming = TextTrimming.None;
+            var setupBtn = new Border { CornerRadius = new CornerRadius(14), Background = UI.Br(UI.Blue), Padding = new Thickness(14, 6, 14, 6), Cursor = System.Windows.Input.Cursors.Hand, Child = UI.Text("Turn on", 12, UI.White, true), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+            var setup = new DockPanel();
+            DockPanel.SetDock(setupBtn, Dock.Right); setup.Children.Add(setupBtn); setup.Children.Add(setupText);
+            var setupCard = new Border { CornerRadius = new CornerRadius(14), Background = UI.Br(UI.Card), Padding = new Thickness(12, 10, 12, 10), Child = setup, Margin = new Thickness(0, 14, 0, 0) };
+            setupBtn.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                media.EnableVlcRemote();
+                setupText.Text = media.VlcSetupMessage; setupBtn.Visibility = Visibility.Collapsed; Relayout();
+            };
+
+            var empty = UI.Text("Nothing playing. Start music or a video in Spotify, a browser, Media Player or VLC.", 13, UI.Grey);
+            empty.TextWrapping = TextWrapping.Wrap; empty.TextTrimming = TextTrimming.None;
+            var col = UI.Col(0, videoWrap, head, seek, transport, volRow, setupCard);
+            var host = new Grid(); host.Children.Add(col); host.Children.Add(empty);
+
+            string lastArtKey = null; bool? lastPlaying = null; lastVideo = null; bool setupShown = false;
+            refreshBody = () =>
+            {
+                bool has = media.HasSession;
+                col.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+                empty.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
+                if (!has) { live.Stop(); leaveBody?.Invoke(); if (lastVideo != null) { lastVideo = null; Relayout(); } return; }
+
+                bool video = media.IsVideo && (media.Window != IntPtr.Zero || media.FilePath != null);
+                videoWrap.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
+                art.Visibility = video ? Visibility.Collapsed : Visibility.Visible;
+                double aspect = 0;
+                if (video && media.FilePath != null && IslandVideo.Available && !vid.Failed)
+                {
+                    // VLC's engine plays the same file, muted, following the player (see SyncVideo, every frame)
+                    live.Stop(); videoNote.Text = "";
+                    vid.Load(media.FilePath); vidOn = true;
+                    aspect = vid.Aspect;
+                }
+                else if (video)
+                {
+                    leaveBody?.Invoke();
+                    if (Native.IsIconic(media.Window)) { live.Stop(); videoNote.Text = media.App + " is minimised.\nRestore it to see the video here."; }
+                    else { videoNote.Text = ""; live.Show(media.Window, media.App == "VLC"); aspect = live.SourceAspect; }
+                }
+                else { live.Stop(); leaveBody?.Invoke(); }
+                bigPlay.Opacity = video && !media.Playing ? 1 : 0;
+                if (aspect > 0.3)
+                {
+                    double want = Math.Round(Math.Max(170, Math.Min(320, W / aspect)));
+                    if (Math.Abs(videoBox.Height - want) > 4) { videoBox.Height = want; Relayout(); }
+                }
+
+                title.Text = string.IsNullOrEmpty(media.Title) ? "Unknown" : media.Title;
+                sub.Text = string.Join(" · ", new[] { media.Artist, media.App }.Where(x => !string.IsNullOrEmpty(x)));
+                string key = media.Title + media.Art?.GetHashCode();
+                if (key != lastArtKey)
+                {
+                    lastArtKey = key;
+                    art.Child = media.Art != null ? new Image { Source = media.Art, Stretch = Stretch.UniformToFill } : UI.Icon(Glyph.Music, "#000", 26);
+                }
+                seekNow = seek;
+                if (seek.Visibility != Visibility.Visible || !expanded) seek.Update(media.LivePosition, media.Duration, media.CanSeek);
+                seek.Visibility = media.Duration > 0 ? Visibility.Visible : Visibility.Collapsed;
+                bool canSkip = media.CanSeek || media.VlcCanUpgrade;
+                back.Opacity = fwd.Opacity = canSkip ? 1 : 0.3; back.IsHitTestVisible = fwd.IsHitTestVisible = canSkip;
+                if (lastPlaying != media.Playing) { lastPlaying = media.Playing; playIcon.Content = UI.Icon(media.Playing ? Glyph.Pause : Glyph.Play, "#000", 22, 2, true); }
+                var v = media.AppVolume;
+                volRow.Visibility = v.HasValue ? Visibility.Visible : Visibility.Collapsed;
+                if (v.HasValue && !vol.Dragging) vol.Value = v.Value;
+                bool showSetup = media.VlcCanUpgrade || setupBtn.Visibility == Visibility.Collapsed && media.App == "VLC" && !media.CanSeek;
+                setupCard.Visibility = showSetup ? Visibility.Visible : Visibility.Collapsed;
+
+                string shape = seek.Visibility + "|" + volRow.Visibility;
+                if (lastVideo != video || setupShown != showSetup || shape != lastShape) { lastVideo = video; setupShown = showSetup; lastShape = shape; Relayout(); }
+            };
+            return host;
+        }
+
+        Action leaveBody; string lastShape;
+        readonly IslandVideo vid; bool vidOn; SeekBar seekNow; DateTime lastSeekDraw;
+
+        static void FadeIn(UIElement e, int delayMs)
+        {
+            if (!SystemParameters.ClientAreaAnimation) { e.BeginAnimation(OpacityProperty, null); e.Opacity = 1; return; }
+            e.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { BeginTime = TimeSpan.FromMilliseconds(delayMs), FillBehavior = FillBehavior.HoldEnd });
+        }
+
+        /// Every frame while open: keep the video over its box and in step with the player, and glide the progress bar.
+        void OnFrame(object s, EventArgs e)
+        {
+            if (!expanded || tab != Tab.Music) { vid.Hide(); return; }
+            if (vidOn)
+            {
+                double len = vid.Length;
+                double target = media.Fraction > 0 && len > 0 ? media.Fraction * len + (media.Playing ? media.SinceRead : 0) : media.LivePosition;
+                vid.Sync(target, media.Playing);
+                vid.Place(VideoFits());
+            }
+            else vid.Hide();
+            // the bar glides ten times a second (each change redraws the see-through island, so not every frame)
+            if (seekNow != null && seekNow.IsVisible && media.Duration > 0 && (DateTime.Now - lastSeekDraw).TotalMilliseconds >= 100)
+            { lastSeekDraw = DateTime.Now; seekNow.Update(media.LivePosition, media.Duration, media.CanSeek); }
+        }
+
+        /// The island has finished growing around the video box.
+        bool VideoFits()
+        {
+            if (vid.Box == null || !vid.Box.IsVisible) return false;
+            try
+            {
+                var bo = vid.Box.TransformToAncestor(pill).Transform(new Point(0, 0));
+                return bo.Y + vid.Box.ActualHeight <= pill.ActualHeight - 6 && bo.X + vid.Box.ActualWidth <= pill.ActualWidth;
+            }
+            catch { return false; }
+        }
+
+        /// A borderless icon button that lights up a soft circle on hover and shrinks a little when pressed.
+        static Border Ghost(string icon, double size, double iconSize, Action click, string tip, bool fill = false)
+        {
+            var b = new Border
+            {
+                Width = size, Height = size, CornerRadius = new CornerRadius(size / 2), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand,
+                Child = UI.Icon(icon, UI.White, iconSize, 2.2, fill), ToolTip = UI.Tip(tip), RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1)
+            };
+            b.MouseEnter += (s, e) => b.Background = UI.Br("#1FFFFFFF");
+            b.MouseLeave += (s, e) => { b.Background = Brushes.Transparent; Press(b, 1); };
+            b.MouseLeftButtonDown += (s, e) => { e.Handled = true; Press(b, 0.88); };
+            b.MouseLeftButtonUp += (s, e) => { e.Handled = true; Press(b, 1); click(); };
+            return b;
+        }
+
+        static void Press(FrameworkElement e, double to)
+        {
+            if (!(e.RenderTransform is ScaleTransform st)) return;
+            var a = new DoubleAnimation(to, TimeSpan.FromMilliseconds(to < 1 ? 80 : 160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            st.BeginAnimation(ScaleTransform.ScaleXProperty, a); st.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+        }
+
+        /// Every notification in Windows' notification centre, newest first; click one to go to it.
+        FrameworkElement NotesView()
+        {
+            var list = Notes?.All ?? new List<Toast>();
+            var title = UI.Text("Notifications", 17, UI.White, true); title.VerticalAlignment = VerticalAlignment.Center;
+            var count = UI.Text(list.Count > 0 ? list.Count.ToString() : "", 13, UI.Grey); count.VerticalAlignment = VerticalAlignment.Center; count.Margin = new Thickness(8, 1, 0, 0);
+            var clear = new Border { CornerRadius = new CornerRadius(14), Background = UI.Br("#2C2C2E"), Padding = new Thickness(12, 5, 12, 5), Cursor = System.Windows.Input.Cursors.Hand, Child = UI.Text("Clear all", 12, UI.White, true), Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed };
+            clear.MouseLeftButtonUp += (s, e) => { e.Handled = true; Notes?.ClearAll(); };
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+            DockPanel.SetDock(clear, Dock.Right); head.Children.Add(clear);
+            head.Children.Add(UI.Row(8, title, count));
+            var col = new StackPanel();
+            col.Children.Add(head);
+            if (list.Count == 0)
+            {
+                var empty = UI.Col(8, UI.Icon(Glyph.Bell, "#48484A", 34), UI.Text("No notifications", 14, UI.Grey));
+                foreach (FrameworkElement c in empty.Children) c.HorizontalAlignment = HorizontalAlignment.Center;
+                empty.Margin = new Thickness(0, 30, 0, 34);
+                col.Children.Add(empty);
+                return col;
+            }
+            var cards = new StackPanel();
+            foreach (var n in list)
+            {
+                var card = NoteCard.Build(n, Notes, ExpandedW - 36 - 28, false, () => { }, InputFocus);
+                cards.Children.Add(new Border { CornerRadius = new CornerRadius(20), Background = UI.Br("#161618"), Padding = new Thickness(14, 12, 14, 14), Margin = new Thickness(0, 0, 0, 8), Child = card });
+            }
+            var scroll = new ScrollViewer { Content = cards, MaxHeight = 440, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, PanningMode = PanningMode.VerticalOnly };
+            col.Children.Add(scroll);
+            return col;
+        }
+
+        FrameworkElement TimerView()
+        {
+            var ring = new Ring(92, 8, UI.Orange, "#3A2A12", 1);
+            ring.Label.Visibility = Visibility.Collapsed;
+            var big = UI.Text("", 44, UI.Orange, true);
+            var info = UI.Col(0, UI.Text("Focus timer", 13, UI.Grey), big);
+            info.Margin = new Thickness(18, 0, 0, 0); info.VerticalAlignment = VerticalAlignment.Center;
+            var playBtn = UI.RoundButton(Glyph.Play, UI.Orange, "#000", 44, () => { if (timerRunning) timerRunning = false; else { if (timerLeft == 0) timerLeft = timerTotal; timerRunning = true; } refreshBody(); }, "Start / pause", true, 18);
+            var resetBtn = UI.RoundButton(Glyph.Close, UI.Track, UI.White, 44, () => { timerRunning = false; timerLeft = timerTotal; refreshBody(); }, "Reset");
+            var btns = UI.Col(8, playBtn, resetBtn); btns.VerticalAlignment = VerticalAlignment.Center;
+            var top = new DockPanel();
+            DockPanel.SetDock(ring, Dock.Left); DockPanel.SetDock(btns, Dock.Right);
+            top.Children.Add(ring); top.Children.Add(btns); top.Children.Add(info);
+
+            var presets = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
+            foreach (int m in new[] { 5, 15, 25, 50 })
+            {
+                var chip = new Border { CornerRadius = new CornerRadius(14), Background = UI.Br(UI.Card), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0), Cursor = System.Windows.Input.Cursors.Hand, Child = UI.Text(m + " min", 12, UI.White, true) };
+                int mm = m;
+                chip.MouseLeftButtonUp += (s, e) => { e.Handled = true; timerTotal = mm * 60; timerLeft = timerTotal; timerRunning = true; refreshBody(); };
+                presets.Children.Add(chip);
+            }
+            refreshBody = () =>
+            {
+                big.Text = Fmt(timerLeft);
+                ring.SetFraction(timerTotal > 0 ? (double)timerLeft / timerTotal : 0);
+                playBtn.Child = UI.Icon(timerRunning ? Glyph.Pause : Glyph.Play, "#000", 18, 2, true);
+            };
+            return UI.Col(0, top, presets);
+        }
+
+        FrameworkElement SystemView()
+        {
+            var cpu = new Ring(64, 6, UI.Yellow, UI.Track, 14);
+            var ram = new Ring(64, 6, UI.Purple, UI.Track, 14);
+            var disk = new Ring(64, 6, UI.Cyan, UI.Track, 14);
+            FrameworkElement Cell(Ring r, string name) { var c = UI.Col(4, r, UI.Text(name, 11, UI.Grey)); ((TextBlock)c.Children[1]).HorizontalAlignment = HorizontalAlignment.Center; return c; }
+            var down = UI.Text("", 13, UI.Green); var up = UI.Text("", 13, UI.Cyan);
+            var net = UI.Col(6, down, up); net.VerticalAlignment = VerticalAlignment.Center;
+            var g = new UniformGrid4(Cell(cpu, "CPU"), Cell(ram, "RAM"), Cell(disk, "Disk C:"), net);
+            refreshBody = () =>
+            {
+                cpu.SetFraction(stats.Cpu); cpu.Label.Text = (stats.Cpu * 100).ToString("0") + "%";
+                ram.SetFraction(stats.MemFrac); ram.Label.Text = stats.MemUsedGb.ToString("0.0") + "G";
+                disk.SetFraction(stats.DiskFrac); disk.Label.Text = (stats.DiskFrac * 100).ToString("0") + "%";
+                down.Text = "↓ " + Stats.Rate(stats.DownBps); up.Text = "↑ " + Stats.Rate(stats.UpBps);
+            };
+            return g;
+        }
+
+        FrameworkElement BatteryView()
+        {
+            var big = UI.Text("", 44, UI.Green, true);
+            var status = UI.Text("", 13, UI.Grey);
+            var info = UI.Col(0, status, big); info.VerticalAlignment = VerticalAlignment.Center;
+            var shell = new Border { Width = 150, Height = 58, CornerRadius = new CornerRadius(14), BorderBrush = UI.Br("#2C3A2F"), BorderThickness = new Thickness(2), Padding = new Thickness(5) };
+            var level = new Border { CornerRadius = new CornerRadius(9), Background = UI.Br(UI.Green), HorizontalAlignment = HorizontalAlignment.Left };
+            shell.Child = level;
+            var d = new DockPanel();
+            DockPanel.SetDock(shell, Dock.Right); d.Children.Add(shell); d.Children.Add(info);
+            refreshBody = () =>
+            {
+                big.Text = Power.Percent + "%";
+                string col = Power.Percent <= 20 && !Power.OnAc ? UI.Red : UI.Green;
+                big.Foreground = UI.Br(col); level.Background = UI.Br(col);
+                level.Width = Math.Max(10, 136 * Power.Percent / 100.0);
+                if (!Power.HasBattery) status.Text = "Plugged in";
+                else if (Power.Charging) status.Text = "Charging";
+                else if (Power.OnAc) status.Text = "Plugged in · not charging";
+                else status.Text = Power.SecondsLeft > 0 ? $"On battery · about {Power.SecondsLeft / 3600}h {Power.SecondsLeft % 3600 / 60}m left" : "On battery";
+            };
+            return d;
+        }
+
+        // ---------- helpers ----------
+        void Animate(double w, double h, double radius)
+        {
+            pill.CornerRadius = new CornerRadius(radius);
+            bool reduce = !SystemParameters.ClientAreaAnimation;
+            if (reduce) { pill.BeginAnimation(WidthProperty, null); pill.BeginAnimation(HeightProperty, null); pill.Width = w; pill.Height = h; return; }
+            // Grow with a soft spring overshoot; shrink quickly with no bounce.
+            bool grow = w * h >= pill.ActualWidth * pill.ActualHeight;
+            IEasingFunction ease = grow ? new BackEase { Amplitude = 0.18, EasingMode = EasingMode.EaseOut } : new QuinticEase { EasingMode = EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(grow ? 300 : 240);
+            pill.BeginAnimation(WidthProperty, new DoubleAnimation(w, dur) { EasingFunction = ease });
+            pill.BeginAnimation(HeightProperty, new DoubleAnimation(h, dur) { EasingFunction = ease });
+        }
+
+        static string Fmt(int sec) { if (sec < 0) sec = 0; return sec >= 3600 ? $"{sec / 3600}:{sec % 3600 / 60:00}:{sec % 60:00}" : $"{sec / 60}:{sec % 60:00}"; }
+    }
+
+    /// Four equal columns.
+    internal class UniformGrid4 : Grid
+    {
+        public UniformGrid4(params FrameworkElement[] items)
+        {
+            for (int i = 0; i < items.Length; i++)
+            {
+                ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                items[i].HorizontalAlignment = HorizontalAlignment.Center;
+                SetColumn(items[i], i); Children.Add(items[i]);
+            }
+        }
+    }
+}

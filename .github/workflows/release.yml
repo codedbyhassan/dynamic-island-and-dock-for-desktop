@@ -1,0 +1,73 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          [xml]$p = Get-Content src/Island.csproj
+          $v = ($p.Project.PropertyGroup | Where-Object Version | Select-Object -First 1).Version
+          "version=$v" >> $env:GITHUB_OUTPUT
+          gh release view "v$v" 2>$null
+          if ($LASTEXITCODE -eq 0) { "exists=true" >> $env:GITHUB_OUTPUT } else { "exists=false" >> $env:GITHUB_OUTPUT }
+          exit 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Publish win-x64 and win-arm64
+        shell: pwsh
+        run: |
+          foreach ($rid in 'win-x64', 'win-arm64') {
+            dotnet publish src/Island.csproj -c Release -r $rid --self-contained true -o "out/$rid" -nologo
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            Copy-Item uninstall.ps1 "out/$rid/"
+            Compress-Archive -Path "out/$rid/*" -DestinationPath "IslandDock-$rid.zip"
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: IslandDock
+          path: IslandDock-*.zip
+
+      - name: Create release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.ver.outputs.exists == 'false'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $notes = @"
+          ## Install
+
+          Run this in PowerShell (no admin needed):
+
+          ``````powershell
+          irm https://raw.githubusercontent.com/${{ github.repository }}/main/install.ps1 | iex
+          ``````
+
+          Or download **IslandDock-win-x64.zip** (or win-arm64), unzip it and run ``Island.exe``. No .NET install needed.
+
+          If the Windows taskbar is ever missing, run **Restore Windows taskbar** from Start (or ``Island.exe --restore-taskbar``).
+
+          See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for what's new.
+          "@
+          gh release create "v$v" IslandDock-win-x64.zip IslandDock-win-arm64.zip --title "v$v" --notes $notes --target $env:GITHUB_SHA

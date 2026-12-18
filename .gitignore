@@ -1,0 +1,11 @@
+bin/
+obj/
+publish/
+*.zip
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+# test output written by diagnostic switches
+*-test.txt

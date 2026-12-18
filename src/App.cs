@@ -1,0 +1,201 @@
+using System.Linq;
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace Island
+{
+    internal static class Program
+    {
+        [STAThread]
+        static void Main(string[] args)
+        {
+            if (args.Length > 0 && args[0] == "--restore-taskbar") { Taskbar.Restore(); return; }
+            if (args.Length > 1 && args[0] == "--media-test") { MediaTest(args[1]).GetAwaiter().GetResult(); return; }
+            if (args.Length > 0 && args[0] == "--notifdb-test")
+            {
+                var sb = new System.Text.StringBuilder();
+                try
+                {
+                    var src = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\Windows\Notifications\wpndatabase.db");
+                    sb.AppendLine("exists " + File.Exists(src));
+                    using var con = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + src + ";Mode=ReadOnly");
+                    con.Open();
+                    using (var c = con.CreateCommand()) { c.CommandText = "select name, sql from sqlite_master where type='table'"; using var r = c.ExecuteReader(); while (r.Read()) sb.AppendLine(r.GetString(0) + ": " + (r.IsDBNull(1) ? "" : r.GetString(1))); }
+                    using (var c = con.CreateCommand()) { c.CommandText = "select n.Id, n.Type, h.PrimaryId, substr(cast(n.Payload as text),1,600) from Notification n join NotificationHandler h on h.RecordId = n.HandlerId order by n.Id desc limit 6"; using var r = c.ExecuteReader(); while (r.Read()) sb.AppendLine($"{r.GetValue(0)} {r.GetValue(1)} {r.GetValue(2)}\n  {r.GetValue(3)}"); }
+                    var l = Windows.UI.Notifications.Management.UserNotificationListener.Current;
+                    foreach (var n in l.GetNotificationsAsync(Windows.UI.Notifications.NotificationKinds.Toast).AsTask().GetAwaiter().GetResult().AsEnumerable().OrderByDescending(x => x.Id).Take(6))
+                        sb.AppendLine("listener " + n.Id + " " + n.AppInfo?.AppUserModelId);
+                }
+                catch (Exception ex) { sb.AppendLine("error " + ex.Message); }
+                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "notifdb-test.txt"), sb.ToString());
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--notif-test")
+            {
+                string r;
+                try
+                {
+                    var l = Windows.UI.Notifications.Management.UserNotificationListener.Current;
+                    r = "status=" + l.GetAccessStatus();
+                    r += " request=" + l.RequestAccessAsync().AsTask().GetAwaiter().GetResult();
+                    var n = l.GetNotificationsAsync(Windows.UI.Notifications.NotificationKinds.Toast).AsTask().GetAwaiter().GetResult();
+                    r += " count=" + n.Count;
+                }
+                catch (Exception ex) { r = "error " + ex.GetType().Name + ": " + ex.Message; }
+                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "notif-test.txt"), r);
+                return;
+            }
+            using var mutex = new Mutex(true, "IslandDock.SingleInstance", out bool first);
+            if (!first) return;
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var shell = new Shell(app);
+            app.Startup += (s, e) => shell.Start();
+            app.Run();
+        }
+
+        /// Diagnostic: run one media command the way the island's buttons do, and record whether the player's sound stopped or started.
+        static async System.Threading.Tasks.Task MediaTest(string cmd)
+        {
+            var log = Path.Combine(AppContext.BaseDirectory, "media-test.txt");
+            var m = new Media(Settings.Load());
+            await m.Init(); await m.Poll();
+            string Line(string tag) => $"{tag}: session={m.HasSession} app={m.App} title={m.Title} playing={m.Playing} video={m.IsVideo} seek={m.CanSeek} vlcBasic={m.VlcCanUpgrade} peak={(m.Pid != 0 ? AppAudio.Peak(m.Pid) : -1)}";
+            string before = Line("before");
+            if (cmd == "toggle") m.Toggle(); else if (cmd == "next") m.Next(); else if (cmd == "prev") m.Prev(); else if (cmd == "fwd") m.Skip(10);
+            await System.Threading.Tasks.Task.Delay(2500);
+            await m.Poll();
+            File.WriteAllText(log, before + Environment.NewLine + Line("after "));
+        }
+    }
+
+    /// Owns the three windows and the one-second heartbeat.
+    internal class Shell
+    {
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Native.RECT r);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+
+        readonly Application app;
+        readonly Settings settings = Settings.Load();
+        readonly Stats stats = new Stats();
+        readonly Media media;
+        IslandWindow island; DockWindow dock; PanelWindow panel;
+        Notifications notes; int ticks;
+        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        bool hiddenForFullscreen;
+
+        public Shell(Application app) { this.app = app; media = new Media(settings); }
+
+        public async void Start()
+        {
+            app.DispatcherUnhandledException += (s, e) => { Log(e.Exception); e.Handled = true; };
+            // A crash brings the Windows taskbar back so you are never left without one.
+            // Shutting down or signing out keeps it hidden, so it stays gone on the next start.
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => { Log(e.ExceptionObject as Exception); Cleanup(true); };
+            app.SessionEnding += (s, e) => { sessionEnding = true; Cleanup(false); };
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => Cleanup(false);
+            Settings.ApplyStartup(settings.StartWithWindows);
+
+            Power.Sample(); stats.Sample();
+            island = new IslandWindow(media, stats, settings);
+            panel = new PanelWindow(stats, media);
+            dock = new DockWindow(settings, () => panel.IsVisible);
+            dock.ClockClicked += () => panel.Toggle(dock.PillScreenRect());
+            dock.QuitRequested += Quit;
+            island.ControlCentreRequested += () => panel.Toggle(dock.PillScreenRect());
+            notes = new Notifications(settings);
+            notes.Arrived += t => { if (settings.IslandToasts) island.ShowToast(t); };
+            island.Notes = notes;
+            notes.Changed += island.NotesChanged;
+            dock.ToastsToggled += on => { if (!on) notes.RestoreWindowsBanners(); };
+            dock.TaskbarToggleRequested += () =>
+            {
+                if (Taskbar.Hidden) Taskbar.Restore(); else Taskbar.Hide();
+                settings.HideWindowsTaskbar = Taskbar.Hidden; settings.Save();
+            };
+            if (settings.HideWindowsTaskbar) Taskbar.Hide();
+            Taskbar.Enforce();
+            dock.Tick(); island.Tick();
+            dock.Show(); island.Show();
+            if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--show-panel") { panel.StayOpen = true; panel.Toggle(dock.PillScreenRect()); }
+            if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--toast-test")
+                {
+                    var demo = new Toast { App = "Island & Dock", Aumid = null, When = DateTime.Now, Title = "Notifications look like this", Body = "Click to open what it is about. Reply, use its buttons, or hover for more.", Attribution = "preview", AppIcon = Icons.Get("shell:AppsFolder\\Chrome", 64) };
+                    demo.Inputs.Add(new ToastInput { Id = "reply", Placeholder = "Type a reply" });
+                    demo.Actions.Add(new ToastAction { Content = "Send", InputId = "reply", Type = "dismiss" });
+                    demo.Actions.Add(new ToastAction { Content = "Mark as read", Type = "dismiss" });
+                    demo.Actions.Add(new ToastAction { Content = "Open", Type = "dismiss" });
+                    island.ShowToast(demo);
+                }
+            if (Environment.GetCommandLineArgs().Length > 2) { if (Environment.GetCommandLineArgs()[2] == "wifi") panel.OpenWifi(); else if (Environment.GetCommandLineArgs()[2] == "bt") panel.OpenBt(); }
+
+            timer.Tick += async (s, e) =>
+            {
+                Power.Sample(); stats.Sample();
+                await media.Poll();
+                island.Tick(); dock.Tick(); island.KeepOnTop();
+                if (panel.IsVisible) panel.Refresh(false);
+                if (settings.HideWindowsTaskbar) Taskbar.Enforce();
+                CheckFullscreen();
+                Parking.Check();
+                if (++ticks % 2 == 0) await notes.Poll();
+            };
+            timer.Start();
+            await media.Init();
+            await Radios.Load();
+            await notes.Init();
+            await notes.Poll();
+            if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--expand-test") { await media.Poll(); island.Tick(); island.ExpandForTest(Environment.GetCommandLineArgs().Length > 2 && Environment.GetCommandLineArgs()[2] == "notes"); }
+            if (panel.IsVisible) panel.Refresh(true);
+        }
+
+        void CheckFullscreen()
+        {
+            var fg = Native.GetForegroundWindow();
+            bool full = false;
+            if (fg != IntPtr.Zero && GetWindowRect(fg, out var r))
+            {
+                var cls = new System.Text.StringBuilder(64); Native.GetClassName(fg, cls, 64);
+                string c = cls.ToString();
+                if (c != "Progman" && c != "WorkerW" && c != "Shell_TrayWnd")
+                    full = r.left <= 0 && r.top <= 0 && r.right >= GetSystemMetrics(0) && r.bottom >= GetSystemMetrics(1);
+            }
+            if (full == hiddenForFullscreen) return;
+            hiddenForFullscreen = full;
+            // The island stays over full-screen apps (hide it into a bar from its menu); the dock appears on demand.
+        }
+
+        void Quit()
+        {
+            Cleanup(true);
+            app.Shutdown();
+        }
+
+        int cleaned;
+        bool sessionEnding;
+        void Cleanup(bool restoreTaskbar)
+        {
+            if (Interlocked.Exchange(ref cleaned, 1) == 1) return;
+            try { Taskbar.Release(); } catch { }
+            try { Parking.ReleaseAll(); } catch { }
+            try { WinKey.Stop(); } catch { }
+            if (restoreTaskbar && !sessionEnding) try { if (Taskbar.Hidden) Taskbar.Restore(); } catch { }
+            // quitting gives apps their normal Windows notification banners back
+            if (restoreTaskbar && !sessionEnding) try { notes?.RestoreWindowsBanners(); } catch { }
+        }
+
+        static void Log(Exception ex)
+        {
+            try
+            {
+                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "IslandDock");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "log.txt"), DateTime.Now + " " + ex + Environment.NewLine);
+            }
+            catch { }
+        }
+    }
+}
