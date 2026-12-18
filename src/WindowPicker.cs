@@ -10,8 +10,9 @@ using System.Windows.Threading;
 
 namespace Island
 {
-    /// Pops up above a dock icon when that app has more than one window: a live preview of each
-    /// window with its title. Click one to switch to it, or its ✕ to close it.
+    /// Pops up above a dock icon, like the Windows taskbar's thumbnails: a live preview of each of the app's
+    /// windows with its title. Click one to switch to it, or its ✕ to close it. While dragging something,
+    /// resting on a preview brings that window up so you can drop into it.
     internal class WindowPicker : Window
     {
         const double CardW = 210, ThumbH = 124;
@@ -35,15 +36,25 @@ namespace Island
             };
             Content = card;
             SourceInitialized += (s, e) => { hwnd = new WindowInteropHelper(this).Handle; Native.MakeOverlay(hwnd); };
-            leave.Tick += (s, e) => { if (!IsMouseOver && !overAnchor()) Close2(); };
-            MouseEnter += (s, e) => leave.Stop();
-            MouseLeave += (s, e) => leave.Start();
+            // Cursor-based (not IsMouseOver), so it also works while something is being dragged over it.
+            leave.Tick += (s, e) => { if (!Native.CursorIn(hwnd) && !overAnchor()) Close2(); };
+            AllowDrop = true;
+            DragOver += (s, e) => { e.Effects = DragDropEffects.None; e.Handled = true; };
             CompositionTarget.Rendering += (s, e) => { if (IsVisible) PlaceThumbs(); };
+            peek.Tick += (s, e) => { peek.Stop(); if (peekWin != IntPtr.Zero) Native.RaiseForDrop(peekWin); };
         }
+
+        // while dragging, resting on a preview brings that window up so the drop can land in it
+        readonly DispatcherTimer peek = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        IntPtr peekWin;
 
         public void Open(string key, string appName, ImageSource icon, List<AppWindow> windows, Point anchorTopCenter, Func<bool> overAnchor)
         {
-            this.overAnchor = overAnchor; ForKey = key;
+            this.overAnchor = overAnchor;
+            // already showing these exact windows: leave it as it is (no flicker while the mouse wanders)
+            if (IsVisible && ForKey == key && previews.Count == windows.Count && windows.TrueForAll(w => previews.Exists(p => p.win == w.Hwnd)))
+            { leave.Start(); return; }
+            ForKey = key;
             Clear();
             foreach (var w in windows) row.Children.Add(Card(w, appName, icon));
             if (!IsVisible) { Opacity = 0; Show(); }
@@ -89,6 +100,18 @@ namespace Island
                 if (row.Children.Count == 0) Close2(); else { UpdateLayout(); Register(); }
             };
             cell.MouseLeftButtonUp += (s, e) => { Close2(); Native.BringToFront(w.Hwnd); };
+            cell.AllowDrop = true;
+            cell.DragEnter += (s, e) =>
+            {
+                cell.Background = UI.Br("#22FFFFFF");
+                if (peekWin != w.Hwnd) { peekWin = w.Hwnd; peek.Stop(); peek.Start(); }
+            };
+            cell.DragOver += (s, e) => { e.Effects = DragDropEffects.None; e.Handled = true; };
+            cell.DragLeave += (s, e) =>
+            {
+                cell.Background = Brushes.Transparent;
+                if (peekWin == w.Hwnd) { peek.Stop(); peekWin = IntPtr.Zero; }
+            };
             previews.Add((thumbBox, w.Hwnd, IntPtr.Zero));
             return cell;
         }
@@ -132,6 +155,6 @@ namespace Island
 
         void Clear() { Unregister(); previews.Clear(); row.Children.Clear(); }
 
-        public void Close2() { leave.Stop(); Clear(); ForKey = null; Hide(); }
+        public void Close2() { leave.Stop(); peek.Stop(); peekWin = IntPtr.Zero; Clear(); ForKey = null; Hide(); }
     }
 }

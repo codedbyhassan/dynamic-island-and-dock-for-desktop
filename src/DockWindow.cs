@@ -86,10 +86,22 @@ namespace Island
             icons.PreviewMouseLeftButtonDown += OnDown;
             icons.PreviewMouseMove += OnMove;
             icons.PreviewMouseLeftButtonUp += OnUp;
+            // middle-click also opens another copy, as on the taskbar
+            icons.PreviewMouseUp += (s, e) =>
+            {
+                if (e.ChangedButton != MouseButton.Middle) return;
+                var it = ItemAt(e.OriginalSource as DependencyObject);
+                if (it == null || it.Special) return;
+                e.Handled = true; if (picker.IsVisible) picker.Close2(); Launch(it);
+            };
             icons.LostMouseCapture += (s, e) => { if (dragging) CancelDrag(); press = null; };
-            icons.MouseLeave += (s, e) => { if (press == null) Magnify(null); };
+            icons.MouseLeave += (s, e) => { if (press == null) Magnify(null); hoverItem = null; hoverTimer.Stop(); };
             dock.Drop += OnDrop;
-            dock.DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; };
+            dock.DragOver += OnDragOver;
+            dock.DragEnter += OnDragOver;
+            dock.DragLeave += (s, e) => { if (!CursorOver(dock)) { dragItem = null; dragHold.Stop(); } };
+            hoverTimer.Tick += (s, e) => { hoverTimer.Stop(); if (hoverItem != null && press == null && !dragging && CursorOver(hoverItem.Cell)) ShowPreviews(hoverItem); };
+            dragHold.Tick += (s, e) => { dragHold.Stop(); if (dragItem != null && dragItem.Windows.Count > 0 && CursorOver(dragItem.Cell)) ShowPreviews(dragItem); };
 
             // status button at the far right
             timeText = UI.Text("", 14, UI.White, true);
@@ -153,7 +165,8 @@ namespace Island
             double scale = PresentationSource.FromVisual(this)?.CompositionTarget.TransformToDevice.M22 ?? 1;
             bool atEdge = pt.y >= screenH - 2;
             bool near = !hidden && pt.y >= screenH - 96 * scale;            // over the dock's strip while it's up
-            bool busy = press != null || dragging || keepShown() || (clockPill.ContextMenu?.IsOpen ?? false) || AnyMenuOpen;
+            bool busy = press != null || dragging || keepShown() || (clockPill.ContextMenu?.IsOpen ?? false) || AnyMenuOpen
+                        || (DateTime.Now - lastDragOver).TotalMilliseconds < 700;   // something is being dragged over the dock
             bool want = atEdge || near || busy || DateTime.Now < showUntil;
             if (want) { lastWanted = DateTime.Now; if (hidden) Reveal(); }
             else if (!hidden && (DateTime.Now - lastWanted).TotalMilliseconds > 450) { Magnify(null); SetHidden(true); }
@@ -320,7 +333,7 @@ namespace Island
                 it.Shift = new TranslateTransform();
                 var cell = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(gapBefore, 0, 0, 0), RenderTransform = it.Shift, Background = Brushes.Transparent };
                 cell.Children.Add(it.Box); cell.Children.Add(it.Dot);
-                cell.ToolTip = UI.Tip(it.Name);
+                if (it.Windows.Count == 0 || it.Special) cell.ToolTip = UI.Tip(it.Name);   // open apps show window previews instead
                 ToolTipService.SetPlacement(cell, System.Windows.Controls.Primitives.PlacementMode.Top);
                 ToolTipService.SetInitialShowDelay(cell, 400);
                 it.Cell = cell;
@@ -408,16 +421,80 @@ namespace Island
         {
             var it = ItemAt(e.OriginalSource as DependencyObject);
             if (it == null) return;
-            press = it; pressAt = e.GetPosition(icons); dragging = false;
+            press = it; pressAt = e.GetPosition(icons); dragging = false; hoverTimer.Stop();
             Fade(it.Box, 0.7, 70);
             icons.CaptureMouse();
             e.Handled = true;
         }
 
+        // ---------- window previews: on hover, and when something is dragged onto an icon and held ----------
+        readonly DispatcherTimer hoverTimer = new DispatcherTimer();
+        readonly DispatcherTimer dragHold = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        Item hoverItem, dragItem;
+        DateTime lastDragOver = DateTime.MinValue;
+
+        /// Like the taskbar: rest on an open app's icon and its windows' previews appear;
+        /// once they're up, moving to another open app switches straight away.
+        void Hover(Item it)
+        {
+            if (it == hoverItem) return;
+            hoverItem = it; hoverTimer.Stop();
+            if (it == null) return;
+            if (it.Windows.Count == 0 || it.Special)
+            {
+                if (picker.IsVisible) picker.Close2();          // moved onto an app with nothing open
+                return;
+            }
+            hoverTimer.Interval = TimeSpan.FromMilliseconds(picker.IsVisible ? 90 : 420);
+            hoverTimer.Start();
+        }
+
+        void ShowPreviews(Item it)
+        {
+            if (it?.Box == null || it.Windows.Count == 0 || PresentationSource.FromVisual(it.Box) == null) return;
+            var p = it.Box.TransformToAncestor(this).Transform(new Point(it.Box.ActualWidth / 2, 0));
+            ImageSource icon = null; try { if (!string.IsNullOrEmpty(it.Icon)) icon = Icons.Get(it.Icon); } catch { }
+            var cell = it.Cell;
+            picker.Open(it.Key, it.Name, icon, it.Windows, new Point(Left + p.X, Top + p.Y - slide.Y - 6), () => CursorOver(cell));
+        }
+
+        /// Cursor-based hit test that also works mid drag-and-drop (WPF's IsMouseOver doesn't update then).
+        bool CursorOver(FrameworkElement el)
+        {
+            if (el == null || PresentationSource.FromVisual(el) == null || !Native.GetCursorPos(out var c)) return false;
+            try
+            {
+                var a = el.PointToScreen(new Point(0, 0)); var b = el.PointToScreen(new Point(el.ActualWidth, el.ActualHeight));
+                return c.x >= a.X && c.x < b.X && c.y >= a.Y - 12 && c.y < b.Y;   // a little slack towards the previews above
+            }
+            catch { return false; }
+        }
+
+        /// Something (a file, text, an image…) is dragged over the dock from another app.
+        /// Hold it on an open app's icon for 3 s and its window previews open; rest on a preview and that
+        /// window comes up so you can drop into it, just like the Windows taskbar.
+        void OnDragOver(object sender, DragEventArgs e)
+        {
+            lastDragOver = DateTime.Now;
+            bool pinnable = false;
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files)
+                pinnable = files.Any(f => f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
+            e.Effects = pinnable ? DragDropEffects.Link : DragDropEffects.None;
+            e.Handled = true;
+
+            var it = ItemAt(e.OriginalSource as DependencyObject);
+            if (it == dragItem) return;
+            dragItem = it; dragHold.Stop();
+            if (it == null || it.Windows.Count == 0 || it.Special) return;
+            // previews already up for another app: switch quickly; otherwise wait the full hold
+            dragHold.Interval = picker.IsVisible ? TimeSpan.FromMilliseconds(500) : TimeSpan.FromSeconds(3);
+            dragHold.Start();
+        }
+
         void OnMove(object sender, MouseEventArgs e)
         {
             var p = e.GetPosition(icons);
-            if (press == null) { if (!dragging) Magnify(p.X - icons.ActualWidth / 2); return; }
+            if (press == null) { if (!dragging) { Magnify(p.X - icons.ActualWidth / 2); Hover(ItemAt(e.OriginalSource as DependencyObject)); } return; }
             if (e.LeftButton != MouseButtonState.Pressed) return;
             if (!dragging)
             {
@@ -602,17 +679,16 @@ namespace Island
         void Click(Item it)
         {
             if (it.Special) { Native.SendKeys(0x5B); return; }
-            if (it.Windows.Count == 0) { Launch(it); return; }
+            // Shift+click opens another copy of the app, like the Windows taskbar
+            if (it.Windows.Count == 0 || Native.ShiftDown) { if (picker.IsVisible) picker.Close2(); Launch(it); return; }
+            hoverTimer.Stop();
             if (it.Windows.Count > 1)
             {
-                // several windows: show them all and let the user pick or close one
-                if (picker.IsVisible && picker.ForKey == it.Key) { picker.Close2(); return; }
-                var p = it.Box.TransformToAncestor(this).Transform(new Point(it.Box.ActualWidth / 2, 0));
-                ImageSource icon = null; try { if (!string.IsNullOrEmpty(it.Icon)) icon = Icons.Get(it.Icon); } catch { }
-                var cell = it.Cell;
-                picker.Open(it.Key, it.Name, icon, it.Windows, new Point(Left + p.X, Top + p.Y - slide.Y - 6), () => cell != null && cell.IsMouseOver);
+                // several windows: show them all (hovering may already have) and let the user pick or close one
+                ShowPreviews(it);
                 return;
             }
+            if (picker.IsVisible) picker.Close2();
             var fg = Native.GetForegroundWindow();
             int idx = it.Windows.FindIndex(w => w.Hwnd == fg);
             if (idx >= 0)

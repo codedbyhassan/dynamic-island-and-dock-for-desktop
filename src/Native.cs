@@ -12,6 +12,9 @@ namespace Island
         [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc cb, IntPtr l);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+        /// Shift held right now (reads the real keyboard: our no-activate windows never get keyboard focus).
+        public static bool ShiftDown => (GetAsyncKeyState(0x10) & 0x8000) != 0;
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr h);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
@@ -139,6 +142,23 @@ namespace Island
             if (Parking.Reveal(h)) return;   // a player we moved off-screen for the island's video: put it back
             if (IsIconic(h)) ShowWindow(h, 9);
             Focus(h);
+        }
+
+        /// Restore a window and put it on top while something is being dragged, so the drop can land in it.
+        /// No Alt-key trick here: Alt during a drag changes what the drop does.
+        public static void RaiseForDrop(IntPtr h)
+        {
+            if (Parking.Reveal(h)) return;
+            if (IsIconic(h)) ShowWindow(h, 4);                                  // SW_SHOWNOACTIVATE: restore without stealing focus
+            SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040);   // HWND_TOP, no move/size/activate, show
+            SetForegroundWindow(h);                                             // allowed during a drag on most systems; harmless if refused
+        }
+
+        /// Is the mouse inside this window right now (works during drag-and-drop, when WPF's IsMouseOver doesn't update)?
+        public static bool CursorIn(IntPtr h)
+        {
+            if (h == IntPtr.Zero || !GetCursorPos(out var p) || !GetWindowRect(h, out var r)) return false;
+            return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
         }
 
         /// Give a window keyboard focus without restoring or moving it.
