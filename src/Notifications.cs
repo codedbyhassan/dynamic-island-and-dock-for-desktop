@@ -91,7 +91,8 @@ namespace Island
                 var ids = new HashSet<uint>(list.Select(n => n.Id));
                 bool changed = false;
                 foreach (var gone in current.Keys.Where(k => !ids.Contains(k)).ToList()) { current.Remove(gone); changed = true; }
-                var fresh = list.Where(n => !current.ContainsKey(n.Id)).OrderBy(n => n.CreationTime).ToList();
+                lock (clearing) clearing.IntersectWith(ids);                       // forget ids Windows has finished removing
+                var fresh = list.Where(n => !current.ContainsKey(n.Id) && !IsClearing(n.Id)).OrderBy(n => n.CreationTime).ToList();
                 if (fresh.Count > 0)
                 {
                     var payloads = ReadPayloads(fresh.Select(n => n.Id));
@@ -319,11 +320,23 @@ namespace Island
             if (current.Remove(t.Id)) Changed?.Invoke();
         }
 
+        /// Clear every notification. ClearNotifications() quietly does nothing for an unpackaged app like this one
+        /// (they all came back on the next poll), so remove them one by one, the way a single clear does.
         public void ClearAll()
         {
-            try { listener?.ClearNotifications(); } catch { }
+            var ids = current.Keys.ToList();
+            lock (clearing) clearing.UnionWith(ids);                               // so a poll mid-way doesn't bring them back
             current.Clear(); Changed?.Invoke();
+            if (listener == null) return;
+            Task.Run(() =>
+            {
+                foreach (var id in ids) { try { listener.RemoveNotification(id); } catch { } }
+                try { listener.ClearNotifications(); } catch { }
+            });
         }
+
+        readonly HashSet<uint> clearing = new HashSet<uint>();
+        bool IsClearing(uint id) { lock (clearing) return clearing.Contains(id); }
 
         /// Stop showing this app's notifications in the island (they still reach Windows' notification centre).
         public void Mute(Toast t)
