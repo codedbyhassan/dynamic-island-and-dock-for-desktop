@@ -136,7 +136,7 @@ namespace Island
             root.Children.Add(row); root.Children.Add(clockPill);
 
             Content = root;
-            edge.Tick += (s, e) => AutoHide();
+            edge.Tick += (s, e) => Prof.Time("dock.AutoHide (25/s)", AutoHide);
             WinKey.Tapped += () => { if (hidden) { showUntil = DateTime.Now.AddSeconds(4); Reveal(); } else { showUntil = DateTime.MinValue; lastWanted = DateTime.MinValue; SetHidden(true); } };
 
             SourceInitialized += (s, e) =>

@@ -101,7 +101,7 @@ namespace Island
             Power.Sample(); wasOnAc = Power.OnAc;
 
             Downloads.Finished += path => { savedPath = path; ShowTransient(Kind.Saved, 5, System.IO.Path.GetFileName(path)); Present(); };
-            volTimer.Tick += (s, e) => CheckVolume();
+            volTimer.Tick += (s, e) => Prof.Time("island.CheckVolume (5/s)", CheckVolume);
             volTimer.Start();
         }
 
@@ -116,7 +116,7 @@ namespace Island
                 timerLeft--;
                 if (timerLeft == 0) { timerRunning = false; ShowTransient(Kind.Alert, 8, "Time's up"); SystemSounds.Asterisk.Play(); }
             }
-            Downloads.Sample(); Sensors.Sample(); CheckNetwork();
+            Prof.Time("  Downloads.Sample", Downloads.Sample); Prof.Time("  Sensors.Sample", Sensors.Sample); Prof.Time("  CheckNetwork", CheckNetwork);
             while (Demo.Has("download") && netHist.Count < 39) netHist.Add(DownBps);
             netHist.Add(DownBps); if (netHist.Count > 40) netHist.RemoveAt(0);
             if (Power.OnAc && !wasOnAc) ShowTransient(Kind.Charging, 5, "");
@@ -130,7 +130,7 @@ namespace Island
             if (kind == Kind.Toast && (pill.IsMouseOver || typing || pill.ContextMenu?.IsOpen == true) && DateTime.Now > transientUntil.AddSeconds(-1)) transientUntil = DateTime.Now.AddSeconds(1.5);
             if (DateTime.Now >= transientUntil && toasts.Count > 0 && !expanded) { toast = toasts.Dequeue(); ShowTransient(Kind.Toast, toast.Seconds == 0 ? 3600 : toast.Seconds, ""); }
 
-            Present();
+            Prof.Time("  Present", Present);
             if (expanded) refreshBody?.Invoke();
         }
 
@@ -164,8 +164,10 @@ namespace Island
         }
 
         /// Wi-Fi or cable connected / disconnected.
+        int netCheck;
         void CheckNetwork()
         {
+            if (netCheck++ % 3 != 0) return;   // every 3 s is plenty to notice a network change
             string key = "", label = "";
             try
             {
@@ -461,7 +463,6 @@ namespace Island
                 _ => media.HasSession ? Tab.Music : Tab.System
             };
             expanded = true;
-            CompositionTarget.Rendering -= OnFrame; CompositionTarget.Rendering += OnFrame;
             compactHost.Visibility = Visibility.Collapsed; expandedHost.Visibility = Visibility.Visible;
             FadeIn(expandedHost, 60);
             ShowTab();
@@ -491,6 +492,9 @@ namespace Island
             }
             refreshBody?.Invoke();
             fastTimer.IsEnabled = tab == Tab.Music;
+            // the per-frame video sync is only needed on the Music tab; elsewhere it would keep WPF redrawing nonstop
+            CompositionTarget.Rendering -= OnFrame;
+            if (tab == Tab.Music) CompositionTarget.Rendering += OnFrame; else vid.Hide();
             Relayout();
         }
 

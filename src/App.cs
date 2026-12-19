@@ -174,16 +174,17 @@ namespace Island
                 }
             if (Environment.GetCommandLineArgs().Length > 2) { if (Environment.GetCommandLineArgs()[2] == "wifi") panel.OpenWifi(); else if (Environment.GetCommandLineArgs()[2] == "bt") panel.OpenBt(); }
 
+            Prof.Start();
             timer.Tick += async (s, e) =>
             {
-                Power.Sample(); stats.Sample();
-                await media.Poll();
-                island.Tick(); dock.Tick(); island.KeepOnTop();
+                Prof.Time("power+stats", () => { Power.Sample(); stats.Sample(); });
+                var t0 = Prof.Now; await media.Poll(); Prof.Add("media.Poll", t0);
+                Prof.Time("island.Tick", island.Tick); Prof.Time("dock.Tick", dock.Tick); Prof.Time("island.KeepOnTop", island.KeepOnTop);
                 if (panel.IsVisible) panel.Refresh(false);
-                if (settings.HideWindowsTaskbar) Taskbar.Enforce();
-                CheckFullscreen();
-                Parking.Check();
-                if (++ticks % 2 == 0) await notes.Poll();
+                if (settings.HideWindowsTaskbar) Prof.Time("Taskbar.Enforce", Taskbar.Enforce);
+                Prof.Time("CheckFullscreen", CheckFullscreen);
+                Prof.Time("Parking.Check", Parking.Check);
+                if (++ticks % 2 == 0) { t0 = Prof.Now; await notes.Poll(); Prof.Add("notes.Poll", t0); }
             };
             timer.Start();
             await media.Init();

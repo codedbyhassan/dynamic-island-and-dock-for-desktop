@@ -127,7 +127,8 @@ namespace Island
     /// CPU, memory, disk and network figures, sampled once a second.
     internal class Stats
     {
-        long lastIdle, lastTotal, lastRx, lastTx; DateTime lastNet = DateTime.MinValue;
+        long lastIdle, lastTotal, lastRx, lastTx; DateTime lastNet = DateTime.MinValue, lastDisk = DateTime.MinValue, nicsAt;
+        NetworkInterface[] nics;
         public double Cpu, MemUsedGb, MemTotalGb, MemFrac, DiskFrac, DownBps, UpBps;
 
         public void Sample()
@@ -146,14 +147,24 @@ namespace Island
                 MemUsedGb = (m.ullTotalPhys - m.ullAvailPhys) / 1073741824.0;
                 MemFrac = MemUsedGb / MemTotalGb;
             }
-            try { var d = new DriveInfo("C"); DiskFrac = 1.0 - (double)d.AvailableFreeSpace / d.TotalSize; } catch { }
+            // disk space barely moves: every 10 s is plenty
+            if ((DateTime.UtcNow - lastDisk).TotalSeconds >= 10)
+            {
+                lastDisk = DateTime.UtcNow;
+                try { var d = new DriveInfo("C"); DiskFrac = 1.0 - (double)d.AvailableFreeSpace / d.TotalSize; } catch { }
+            }
             try
             {
-                long rx = 0, tx = 0;
-                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                // listing the network adapters is the slow part (~50 ms); the list rarely changes, so refresh it every 15 s
+                if (nics == null || (DateTime.UtcNow - nicsAt).TotalSeconds >= 15)
                 {
-                    if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                    var s = ni.GetIPv4Statistics(); rx += s.BytesReceived; tx += s.BytesSent;
+                    nicsAt = DateTime.UtcNow;
+                    nics = NetworkInterface.GetAllNetworkInterfaces().Where(ni => ni.OperationalStatus == OperationalStatus.Up && ni.NetworkInterfaceType != NetworkInterfaceType.Loopback).ToArray();
+                }
+                long rx = 0, tx = 0;
+                foreach (var ni in nics)
+                {
+                    try { var s = ni.GetIPv4Statistics(); rx += s.BytesReceived; tx += s.BytesSent; } catch { }
                 }
                 var now = DateTime.UtcNow;
                 if (lastNet != DateTime.MinValue)
@@ -323,17 +334,22 @@ namespace Island
             int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
         }
 
+        // Creating the device enumerator and endpoint costs a few ms; the volume is read 5 times a second,
+        // so keep the endpoint and only look it up again every few seconds (in case the output device changed).
+        static IAudioEndpointVolume cached; static DateTime cachedAt;
         static IAudioEndpointVolume Endpoint()
         {
+            if (cached != null && (DateTime.UtcNow - cachedAt).TotalSeconds < 3) return cached;
             try
             {
                 var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
-                if (en.GetDefaultAudioEndpoint(0, 1, out var dev) != 0) return null;
+                if (en.GetDefaultAudioEndpoint(0, 1, out var dev) != 0) return cached = null;
                 var iid = typeof(IAudioEndpointVolume).GUID;
                 dev.Activate(ref iid, 23, IntPtr.Zero, out object o);
-                return o as IAudioEndpointVolume;
+                cachedAt = DateTime.UtcNow;
+                return cached = o as IAudioEndpointVolume;
             }
-            catch { return null; }
+            catch { return cached = null; }
         }
 
         public static double Volume

@@ -40,9 +40,13 @@ namespace Island
             leave.Tick += (s, e) => { if (!Native.CursorIn(hwnd) && !overAnchor()) Close2(); };
             AllowDrop = true;
             DragOver += (s, e) => { e.Effects = DragDropEffects.None; e.Handled = true; };
-            CompositionTarget.Rendering += (s, e) => { if (IsVisible) PlaceThumbs(); };
+            // follow the previews every frame only while they're showing: a frame hook left on makes WPF redraw
+            // 60 times a second for as long as the app runs
+            IsVisibleChanged += (s, e) => { CompositionTarget.Rendering -= OnFrame; if (IsVisible) CompositionTarget.Rendering += OnFrame; };
             peek.Tick += (s, e) => { peek.Stop(); if (peekWin != IntPtr.Zero) Native.RaiseForDrop(peekWin); };
         }
+
+        void OnFrame(object s, EventArgs e) { if (IsVisible) PlaceThumbs(); }
 
         // while dragging, resting on a preview brings that window up so the drop can land in it
         readonly DispatcherTimer peek = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };

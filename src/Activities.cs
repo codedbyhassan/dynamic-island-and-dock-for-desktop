@@ -94,7 +94,7 @@ namespace Island
                     if (k == null) continue;
                     long total = Num(k.GetValue("FileSize")), got = Num(k.GetValue("Downloaded"));
                     var target = k.GetValue("LocalFileName") as string;
-                    if (total <= 0 || string.IsNullOrEmpty(target)) continue;
+                    if (total <= 0 || string.IsNullOrEmpty(target) || got >= total) continue;   // finished ones: no disk scan
                     // the pieces IDM has on disk can be ahead of what it last wrote to the registry
                     if (data != null) got = Math.Max(got, PieceBytes(data, id));
                     if (got >= total) continue;
@@ -287,6 +287,52 @@ namespace Island
         public static string Music => D("Music", () => Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
         public static string Videos => D("Videos", () => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
         public static string User => Demo.Home ?? Home;
+    }
+
+    // ISLAND_PROFILE=<file>: every 30 s writes how long each part of the 1-second update took and which
+    // threads used the CPU (UI thread, WPF's render thread, workers). Off unless the variable is set.
+    internal static class Prof
+    {
+        static readonly string file = Environment.GetEnvironmentVariable("ISLAND_PROFILE");
+        static readonly Dictionary<string, (double ms, int n)> parts = new Dictionary<string, (double, int)>();
+        static readonly System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+        static Dictionary<int, double> lastThreads = new Dictionary<int, double>();
+        static int uiThread; static DateTime since;
+        public static bool On => file != null;
+        public static double Now => sw.Elapsed.TotalMilliseconds;
+        public static void Add(string name, double t0) { if (!On) return; var d = Now - t0; parts.TryGetValue(name, out var v); parts[name] = (v.ms + d, v.n + 1); }
+        public static void Time(string name, Action a) { if (!On) { a(); return; } var t0 = Now; a(); Add(name, t0); }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern int GetCurrentThreadId();
+
+        public static void Start()
+        {
+            if (!On) return;
+            uiThread = GetCurrentThreadId(); since = DateTime.Now; lastThreads = Snapshot();
+            var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+            t.Tick += (s, e) => Dump();
+            t.Start();
+        }
+
+        static Dictionary<int, double> Snapshot()
+        {
+            var d = new Dictionary<int, double>();
+            foreach (System.Diagnostics.ProcessThread th in System.Diagnostics.Process.GetCurrentProcess().Threads)
+                try { d[th.Id] = th.TotalProcessorTime.TotalMilliseconds; } catch { }
+            return d;
+        }
+
+        static void Dump()
+        {
+            var now = Snapshot(); double wall = (DateTime.Now - since).TotalMilliseconds;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"--- {DateTime.Now:HH:mm:ss}  window {wall / 1000:0}s  (CPU % of one core)");
+            foreach (var x in now.Select(kv => (id: kv.Key, ms: kv.Value - (lastThreads.TryGetValue(kv.Key, out var p) ? p : 0))).Where(x => x.ms > 1).OrderByDescending(x => x.ms).Take(8))
+                sb.AppendLine($"  thread {x.id}{(x.id == uiThread ? " (UI)" : "")}: {x.ms / wall * 100:0.00}%");
+            foreach (var kv in parts.OrderByDescending(p => p.Value.ms))
+                sb.AppendLine($"  {kv.Key}: {kv.Value.ms / wall * 100:0.00}%  avg {kv.Value.ms / Math.Max(1, kv.Value.n):0.0} ms x{kv.Value.n}");
+            try { File.AppendAllText(file, sb.ToString()); } catch { }
+            parts.Clear(); lastThreads = now; since = DateTime.Now;
+        }
     }
 
     // Sample data for screenshots: ISLAND_DEMO=download,mic and ISLAND_DEMO_HOME=<folder of sample files>.

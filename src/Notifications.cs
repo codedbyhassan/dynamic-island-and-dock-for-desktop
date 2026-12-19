@@ -81,9 +81,16 @@ namespace Island
             catch { listener = null; return false; }
         }
 
+        DateTime lastStamp, lastFull;
         public async Task Poll()
         {
             if (listener == null || busy) return;
+            // Asking Windows for every notification is the costly part. Windows writes its notification database
+            // whenever one arrives or goes, so only ask when that changed (and every 15 s anyway, to be safe).
+            DateTime stamp = DateTime.MinValue;
+            try { stamp = new[] { Store, Store + "-wal" }.Where(File.Exists).Select(File.GetLastWriteTimeUtc).DefaultIfEmpty().Max(); } catch { }
+            if (primed && stamp != DateTime.MinValue && stamp == lastStamp && (DateTime.UtcNow - lastFull).TotalSeconds < 15 && clearing.Count == 0) return;
+            lastStamp = stamp; lastFull = DateTime.UtcNow;
             busy = true;
             try
             {
