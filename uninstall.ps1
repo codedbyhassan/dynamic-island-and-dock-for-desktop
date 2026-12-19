@@ -36,6 +36,11 @@ if (Test-Path $settingsFile) {
 
 # 3. Start with Windows, shortcuts, Add/Remove Programs entry
 Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name IslandDock -ErrorAction SilentlyContinue
+# the no-startup-delay setting, only if the app added it
+$ser = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize'
+if ((Get-ItemProperty $ser -ErrorAction SilentlyContinue).IslandDockSet -eq 1) {
+    Remove-ItemProperty $ser -Name StartupDelayInMSec, WaitForIdleState, IslandDockSet -ErrorAction SilentlyContinue
+}
 Remove-Item $StartDir -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\IslandDock' -Recurse -Force -ErrorAction SilentlyContinue
 

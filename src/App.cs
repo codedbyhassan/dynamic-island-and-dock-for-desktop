@@ -75,6 +75,8 @@ namespace Island
             }
             using var mutex = new Mutex(true, "IslandDock.SingleInstance", out bool first);
             if (!first) return;
+            // hide the Windows taskbar before anything else loads, so it doesn't sit on screen while the app starts
+            try { if (Settings.Load().HideWindowsTaskbar) Taskbar.Hide(); } catch { }
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var shell = new Shell(app);
             app.Startup += (s, e) => shell.Start();

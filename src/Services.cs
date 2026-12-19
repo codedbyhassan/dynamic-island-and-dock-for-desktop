@@ -542,6 +542,30 @@ namespace Island
                 else k.DeleteValue("IslandDock", false);
             }
             catch { }
+            ApplyNoStartupDelay(on);
+        }
+
+        // Windows holds back sign-in apps (the Run list) by several seconds, so the normal taskbar showed first.
+        // StartupDelayInMSec=0 under Explorer\Serialize lifts that wait for this user. We only remove what we added.
+        const string SerializeKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize";
+        static void ApplyNoStartupDelay(bool on)
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.CreateSubKey(SerializeKey);
+                bool ours = Equals(k.GetValue("IslandDockSet"), 1);
+                if (on && k.GetValue("StartupDelayInMSec") == null)
+                {
+                    k.SetValue("StartupDelayInMSec", 0, RegistryValueKind.DWord);
+                    k.SetValue("WaitForIdleState", 0, RegistryValueKind.DWord);
+                    k.SetValue("IslandDockSet", 1, RegistryValueKind.DWord);
+                }
+                else if (!on && ours)
+                {
+                    k.DeleteValue("StartupDelayInMSec", false); k.DeleteValue("WaitForIdleState", false); k.DeleteValue("IslandDockSet", false);
+                }
+            }
+            catch { }
         }
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "IslandDock");
