@@ -76,7 +76,12 @@ namespace Island
                 listener = UserNotificationListener.Current;
                 var status = listener.GetAccessStatus();
                 if (status != UserNotificationListenerAccessStatus.Allowed) status = await listener.RequestAccessAsync();
-                return status == UserNotificationListenerAccessStatus.Allowed;
+                bool ok = status == UserNotificationListenerAccessStatus.Allowed;
+                // quiet Windows' own banner for every app it knows up front, not only after that app's first
+                // notification (which used to show twice: Windows' banner and the island's)
+                if (ok && settings.IslandToasts)
+                    try { using var k = Registry.CurrentUser.OpenSubKey(SettingsKey); foreach (var a in k?.GetSubKeyNames() ?? Array.Empty<string>()) QuietWindowsBanner(a); } catch { }
+                return ok;
             }
             catch { listener = null; return false; }
         }

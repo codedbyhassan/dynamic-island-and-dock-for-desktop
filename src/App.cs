@@ -148,6 +148,30 @@ namespace Island
             dock.ClockClicked += () => panel.Toggle(dock.PillScreenRect());
             dock.QuitRequested += Quit;
             island.ControlCentreRequested += () => panel.Toggle(dock.PillScreenRect());
+            WinKey.Key = (vk, win) =>
+            {
+                if (!settings.ReplaceWindowsFlyouts) return false;
+                Action act = null;
+                if (win)
+                {
+                    if (vk == 0x41) act = () => panel.Toggle(dock.PillScreenRect());      // Win+A: Control Centre
+                    else if (vk == 0x4E) act = island.ToggleNotifications;               // Win+N: notifications
+                }
+                else switch (vk)
+                {
+                    // volume keys: 2% a press like Windows; the island shows the level
+                    case 0xAF: act = () => { Audio.Muted = false; Audio.Volume = Math.Round(Audio.Volume * 50 + 1) / 50; }; break;
+                    case 0xAE: act = () => { Audio.Volume = Math.Round(Audio.Volume * 50 - 1) / 50; }; break;
+                    case 0xAD: act = () => Audio.Muted = !Audio.Muted; break;
+                    // media keys, only when there's something playing we can drive (else Windows handles them)
+                    case 0xB3: if (media.HasSession) act = media.Toggle; break;
+                    case 0xB0: if (media.HasSession) act = media.Next; break;
+                    case 0xB1: if (media.HasSession) act = media.Prev; break;
+                }
+                if (act == null) return false;
+                app.Dispatcher.BeginInvoke(new Action(() => { try { act(); } catch { } }));
+                return true;
+            };
             notes = new Notifications(settings);
             notes.Arrived += t => { if (settings.IslandToasts) island.ShowToast(t); };
             island.Notes = notes;

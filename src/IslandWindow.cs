@@ -372,6 +372,16 @@ namespace Island
         public void KeepOnTop() { var h = new WindowInteropHelper(this).Handle; if (h != IntPtr.Zero) Native.RaiseTopmost(h); }
 
         /// Preview switch: open the expanded island straight away.
+        /// Win+N: open (or close) the notifications tab. Closes by itself after a few seconds unless the pointer is on it.
+        public void ToggleNotifications()
+        {
+            if (expanded && tab == Tab.Notes) { Collapse(); return; }
+            ExpandForTest("Notes");
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+            t.Tick += (s, e) => { t.Stop(); if (expanded && !pill.IsMouseOver) Collapse(); };
+            t.Start();
+        }
+
         public void ExpandForTest(string which = null)
         {
             if (!expanded) Expand();

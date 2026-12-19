@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- No more doubled pop-ups: while the app runs, the **volume, mute and media keys**, **Win+A** (Control Centre) and **Win+N** (notifications) go to the island, so Windows' own flyouts don't appear next to it. Windows' notification banners are turned off for every app up front (given back on uninstall). One menu tick turns this off.
+- Much lower idle CPU: nothing makes the app redraw continuously any more, and the slow once-a-second checks (network adapters, notifications, volume) were cut down.
 - Fixed: the Downloads folder opened empty and the island's Downloads tab found nothing (the Downloads folder's path was read wrongly).
 - Downloads from **Internet Download Manager** now show in the island with their real progress and speed, and the recent list includes IDM's category folders.
 - The Downloads folder in Files is sorted newest first, with its own sort setting.

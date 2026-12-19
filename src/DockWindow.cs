@@ -281,6 +281,10 @@ namespace Island
             toastsItem.Click += (s, e) => { settings.IslandToasts = toastsItem.IsChecked; settings.Save(); ToastsToggled?.Invoke(settings.IslandToasts); };
             m.Opened += (s, e) => toastsItem.IsChecked = settings.IslandToasts;
             m.Items.Add(toastsItem);
+            var flyouts = new MenuItem { Header = "Use the island for volume, media keys, Win+A and Win+N", IsCheckable = true };
+            flyouts.Click += (s, e) => { settings.ReplaceWindowsFlyouts = flyouts.IsChecked; settings.Save(); };
+            m.Opened += (s, e) => flyouts.IsChecked = settings.ReplaceWindowsFlyouts;
+            m.Items.Add(flyouts);
             var startup = new MenuItem { Header = "Start with Windows", IsCheckable = true };
             startup.Click += (s, e) => { settings.StartWithWindows = startup.IsChecked; settings.Save(); Settings.ApplyStartup(settings.StartWithWindows); };
             var tb = new MenuItem { Header = "Show Windows taskbar" };
