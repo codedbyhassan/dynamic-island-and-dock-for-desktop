@@ -147,6 +147,7 @@ namespace Island
             dock = new DockWindow(settings, () => panel.IsVisible);
             dock.ClockClicked += () => panel.Toggle(dock.PillScreenRect());
             dock.QuitRequested += Quit;
+            dock.ScreenChanged += s => island.MoveToScreen(s);
             island.ControlCentreRequested += () => panel.Toggle(dock.PillScreenRect());
             WinKey.Key = (vk, win) =>
             {

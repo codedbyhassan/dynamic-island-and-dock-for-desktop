@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Files**: typing a path in the address bar suggests matching folders (↑/↓ to pick, Tab to complete, Enter or click to go).
+- **Several monitors**: push the mouse to the bottom of any screen and the dock moves there; the island and Control Centre follow it.
 - **Files**: copies (and moves to another drive) show real progress in a new card: percent done, a segmented bar, files or size done, speed, time left, and a ⋯ menu to pause, resume or cancel. Details view columns can be resized by dragging; tabs can be dragged to reorder, or out of the window to open in their own window.
 - Fixed: in the Settings window only the first page worked; tabs, switches and buttons now respond.
 - Control Centre: **Running in the background** shows apps that have an icon in Windows' tray, with their icons; click to open one. A **Battery** card shows power in use, time left from the real drain, and battery health.

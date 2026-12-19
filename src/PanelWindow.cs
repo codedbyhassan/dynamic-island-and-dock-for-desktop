@@ -689,9 +689,12 @@ namespace Island
         void Place()
         {
             if (anchor.Width == 0) return;
-            MaxHeight = Math.Max(200, anchor.Top - SystemParameters.WorkArea.Top - 22);
+            // the top of the screen the dock is on (the dock can move to another monitor)
+            Native.GetCursorPos(out var c); var scr = Monitors.At(c.x, c.y);
+            double top = Monitors.Count > 1 ? scr.Bounds.Top / scr.Scale : SystemParameters.WorkArea.Top;
+            MaxHeight = Math.Max(200, anchor.Top - top - 22);
             Left = anchor.Right - W;
-            Top = Math.Max(SystemParameters.WorkArea.Top + 12, anchor.Top - ActualHeight - 10);
+            Top = Math.Max(top + 12, anchor.Top - ActualHeight - 10);
         }
 
         async void RefreshTiles()

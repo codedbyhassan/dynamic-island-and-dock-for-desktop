@@ -371,6 +371,14 @@ namespace Island
         /// Stay above everything, full-screen apps included.
         public void KeepOnTop() { var h = new WindowInteropHelper(this).Handle; if (h != IntPtr.Zero) Native.RaiseTopmost(h); }
 
+        /// Follow the dock to another monitor: centred at the top of that screen.
+        public void MoveToScreen(Monitors.Screen s)
+        {
+            var h = new WindowInteropHelper(this).Handle; if (h == IntPtr.Zero) return;
+            void Put() { int w = (int)Math.Round(Width * s.Scale), ht = (int)Math.Round(Height * s.Scale); Monitors.Place(h, s.Bounds.Left + (s.Bounds.Width - w) / 2, s.Bounds.Top, w, ht); }
+            Put(); Dispatcher.BeginInvoke(new Action(Put), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
         /// Preview switch: open the expanded island straight away.
         /// Win+N: open (or close) the notifications tab. Closes by itself after a few seconds unless the pointer is on it.
         public void ToggleNotifications()

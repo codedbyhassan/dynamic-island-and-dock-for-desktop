@@ -210,15 +210,43 @@ namespace Island
         void AutoHide()
         {
             Native.GetCursorPos(out var pt);
-            int screenH = Native.GetSystemMetrics(1);
+            // several monitors: pushing the mouse to the bottom of another screen brings the dock (and the island) there
+            if (screen.Handle == IntPtr.Zero) screen = Monitors.Primary;
+            bool onScreen = pt.x >= screen.Bounds.Left && pt.x < screen.Bounds.Right && pt.y >= screen.Bounds.Top && pt.y < screen.Bounds.Bottom;
+            if (!onScreen && Monitors.Count > 1 && press == null && !dragging)
+            {
+                var other = Monitors.At(pt.x, pt.y);
+                if (other.Handle != screen.Handle && pt.y >= other.Bounds.Bottom - 2) MoveToScreen(other);
+            }
+            int screenH = screen.Bounds.Bottom;
             double scale = PresentationSource.FromVisual(this)?.CompositionTarget.TransformToDevice.M22 ?? 1;
-            bool atEdge = pt.y >= screenH - 2;
-            bool near = !hidden && pt.y >= screenH - 96 * scale;            // over the dock's strip while it's up
+            bool atEdge = onScreen && pt.y >= screenH - 2;
+            bool near = onScreen && !hidden && pt.y >= screenH - 96 * scale;            // over the dock's strip while it's up
             bool busy = press != null || dragging || keepShown() || (clockPill.ContextMenu?.IsOpen ?? false) || AnyMenuOpen
                         || (DateTime.Now - lastDragOver).TotalMilliseconds < 700;   // something is being dragged over the dock
             bool want = atEdge || near || busy || DateTime.Now < showUntil || !settings.DockAutoHide;   // "Keep dock on screen"
             if (want) { lastWanted = DateTime.Now; if (hidden) Reveal(); }
             else if (!hidden && (DateTime.Now - lastWanted).TotalMilliseconds > 450) { Magnify(null); SetHidden(true); }
+        }
+
+        Monitors.Screen screen;
+        /// The dock moved to another monitor (its pixel bounds and scale), so the island can follow.
+        public event Action<Monitors.Screen> ScreenChanged;
+
+        void MoveToScreen(Monitors.Screen s)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            screen = s;
+            int h = (int)Math.Round(Height * s.Scale);
+            Monitors.Place(hwnd, s.Bounds.Left, s.Bounds.Bottom - h, s.Bounds.Width, h);
+            // after a DPI change WPF resizes the window by itself; place it again once that's settled
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                int h2 = (int)Math.Round(Height * s.Scale);
+                Monitors.Place(hwnd, s.Bounds.Left, s.Bounds.Bottom - h2, s.Bounds.Width, h2);
+                showUntil = DateTime.Now.AddSeconds(2); Reveal();
+            }), System.Windows.Threading.DispatcherPriority.Background);
+            ScreenChanged?.Invoke(s);
         }
 
         bool AnyMenuOpen => openMenus > 0 || picker.IsVisible;

@@ -204,6 +204,76 @@ namespace Island
         }
 
         // =====================================================================================
+        // Address bar: folder suggestions while typing a path (↑/↓ to pick, Tab to complete, Enter or click to go)
+        // =====================================================================================
+        void AttachSuggestions(TextBox box, Action go)
+        {
+            var list = new StackPanel();
+            var pop = new System.Windows.Controls.Primitives.Popup
+            {
+                PlacementTarget = box, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, VerticalOffset = 6, AllowsTransparency = true, StaysOpen = true,
+                Child = new Border { Background = Br(P.Menu), BorderBrush = Br(P.Line), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(6), Effect = Shadow(P.Dark ? 0.5 : 0.15, 18), Child = list, Margin = new Thickness(0, 0, 14, 14) }
+            };
+            var shown = new List<string>(); int sel = -1;
+            void Paint() { for (int i = 0; i < list.Children.Count; i++) ((Border)list.Children[i]).Background = Br(i == sel ? P.Sel : "#00000000"); }
+            void Pick(string path) { box.Text = path; box.CaretIndex = box.Text.Length; }
+            void Update()
+            {
+                shown.Clear(); list.Children.Clear(); sel = -1;
+                string t = Environment.ExpandEnvironmentVariables(box.Text.Trim().Trim('"'));
+                try
+                {
+                    if (t.Length == 0 || t.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) { pop.IsOpen = false; return; }
+                    if (!t.Contains('\\') && !t.Contains(':'))
+                    {
+                        // a bare word: the usual places and drives whose name starts with it
+                        foreach (var p in Places().Concat(Drives()).Where(p => p.Loc.Length > 3 || p.Loc.EndsWith("\\")))
+                            if (p.Label.StartsWith(t, StringComparison.OrdinalIgnoreCase) && Directory.Exists(p.Loc)) shown.Add(p.Loc);
+                    }
+                    else
+                    {
+                        string dir = t.EndsWith("\\") ? t : System.IO.Path.GetDirectoryName(t), part = t.EndsWith("\\") ? "" : System.IO.Path.GetFileName(t);
+                        if (dir == null && t.Length == 2 && t[1] == ':') { dir = t + "\\"; part = ""; }
+                        if (dir != null && Directory.Exists(dir))
+                            foreach (var d in Directory.EnumerateDirectories(dir, part + "*", new EnumerationOptions { IgnoreInaccessible = true }).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                            {
+                                if (!Settings.FilesHidden) { try { if ((File.GetAttributes(d) & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue; } catch { continue; } }
+                                shown.Add(d); if (shown.Count >= 8) break;
+                            }
+                    }
+                }
+                catch { }
+                shown = shown.Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
+                if (shown.Count == 0 || (shown.Count == 1 && string.Equals(shown[0].TrimEnd('\\'), t.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) { pop.IsOpen = false; return; }
+                foreach (var pth in shown)
+                {
+                    var path = pth;
+                    var icon = new Image { Source = IconArt.Get(ArtFor(path), 32), Width = 18, Height = 18, Margin = new Thickness(0, 0, 10, 0) };
+                    var name = Txt(NameOf(path), 13, P.Text);
+                    var where = Txt("  " + (System.IO.Path.GetDirectoryName(path.TrimEnd('\\')) ?? ""), 11, P.Sub);
+                    var row = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 6, 12, 6), Cursor = Cursors.Hand, Child = Row(0, icon, name, where), MinWidth = Math.Max(260, box.ActualWidth - 20), MaxWidth = 640 };
+                    row.MouseEnter += (s, e) => { sel = shown.IndexOf(path); Paint(); };
+                    row.PreviewMouseLeftButtonDown += (s, e) => { e.Handled = true; Pick(path); pop.IsOpen = false; go(); };
+                    list.Children.Add(row);
+                }
+                pop.IsOpen = true;
+            }
+            box.TextChanged += (s, e) => { if (box.IsKeyboardFocused) Update(); };
+            box.PreviewKeyDown += (s, e) =>
+            {
+                if (!pop.IsOpen) return;
+                if (e.Key == Key.Down) { sel = Math.Min(shown.Count - 1, sel + 1); Paint(); e.Handled = true; }
+                else if (e.Key == Key.Up) { sel = Math.Max(0, sel - 1); Paint(); e.Handled = true; }
+                else if (e.Key == Key.Tab && shown.Count > 0) { Pick(shown[Math.Max(0, sel)].TrimEnd('\\') + "\\"); e.Handled = true; }
+                else if (e.Key == Key.Enter && sel >= 0) { Pick(shown[sel]); pop.IsOpen = false; }
+                else if (e.Key == Key.Escape) { pop.IsOpen = false; e.Handled = true; }
+            };
+            box.Unloaded += (s, e) => pop.IsOpen = false;
+            box.LostKeyboardFocus += (s, e) => pop.IsOpen = false;
+            Deactivated += (s, e) => pop.IsOpen = false;
+        }
+
+        // =====================================================================================
         // Tabs: drag to reorder, drag out of the window to open the tab in a window of its own
         // =====================================================================================
         [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }

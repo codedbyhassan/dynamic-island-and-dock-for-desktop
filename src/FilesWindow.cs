@@ -590,6 +590,7 @@ namespace Island
                 }
                 RenderCrumbs();
             }
+            AttachSuggestions(box, () => Finish(true));
             box.KeyDown += (s, e) => { if (e.Key == Key.Enter) { Finish(true); e.Handled = true; } else if (e.Key == Key.Escape) { Finish(false); e.Handled = true; } };
             box.LostKeyboardFocus += (s, e) => Finish(false);
         }

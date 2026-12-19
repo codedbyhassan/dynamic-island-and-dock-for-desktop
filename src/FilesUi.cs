@@ -67,6 +67,7 @@ namespace Island
                     case "batch": Pick(4); BatchRename(Selected); break;
                     case "ghost": Pick(3); ShowGhost(Selected); break;
                     case "toast": Pick(2); CopySel(true); break;
+                    case "address": if (crumbs is DockPanel adp) { EditAddress(adp); if (adp.Children.Count > 0 && adp.Children[0] is TextBox tb) Dispatcher.BeginInvoke(new Action(() => { tb.Focus(); tb.Text = Here.TrimEnd('\\') + "\\"; tb.CaretIndex = tb.Text.Length; }), DispatcherPriority.Input); } break;
                     case "bigcopy": var big = items.FirstOrDefault(i => i.Name == "Holiday video.mp4"); var inv = items.FirstOrDefault(i => i.IsDir && i.Name == "Invoices"); if (big != null && inv != null) _ = Transfer(new[] { big.Path }, inv.Path, false); break;
                     case "conflict": var sub = items.FirstOrDefault(i => i.IsDir && i.Name == "Projects") ?? items.FirstOrDefault(i => i.IsDir); if (sub != null) _ = Transfer(files.Take(2).Select(i => i.Path), sub.Path, false); break;
                 }
