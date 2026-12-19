@@ -715,6 +715,13 @@ namespace Island
             st.BeginAnimation(ScaleTransform.ScaleXProperty, a); st.BeginAnimation(ScaleTransform.ScaleYProperty, a);
         }
 
+        readonly HashSet<string> openGroups = new HashSet<string>();
+        static bool IsInside(DependencyObject d, DependencyObject parent)
+        {
+            for (; d != null; d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d)) if (d == parent) return true;
+            return false;
+        }
+
         /// Every notification in Windows' notification centre, newest first; click one to go to it.
         FrameworkElement NotesView()
         {
@@ -737,10 +744,38 @@ namespace Island
                 return col;
             }
             var cards = new StackPanel();
-            foreach (var n in list)
+            Border Card(Toast n, double opacity = 1)
             {
                 var card = NoteCard.Build(n, Notes, ExpandedW - 36 - 28, false, () => { }, InputFocus);
-                cards.Children.Add(new Border { CornerRadius = new CornerRadius(20), Background = UI.Br("#161618"), Padding = new Thickness(14, 12, 14, 14), Margin = new Thickness(0, 0, 0, 8), Child = card });
+                return new Border { CornerRadius = new CornerRadius(20), Background = UI.Br("#161618"), Padding = new Thickness(14, 12, 14, 14), Margin = new Thickness(0, 0, 0, 8), Child = card, Opacity = opacity };
+            }
+            // grouped by app, like Windows: an app with several notifications shows as a stack until it's opened
+            foreach (var grp in list.GroupBy(n => n.Aumid ?? n.App ?? ""))
+            {
+                var items = grp.ToList();
+                if (items.Count == 1) { cards.Children.Add(Card(items[0])); continue; }
+                string key = grp.Key; bool open = openGroups.Contains(key);
+                var name = UI.Text(items[0].App ?? "App", 12, UI.Grey, true);
+                var num = UI.Text(items.Count.ToString(), 11, UI.Grey); num.Margin = new Thickness(6, 0, 0, 0);
+                var chev = UI.Icon(open ? Glyph.Up : "M6 9l6 6 6-6", UI.Grey, 11); chev.Margin = new Thickness(6, 1, 0, 0);
+                var acts = new StackPanel { Orientation = Orientation.Horizontal };
+                var mute = UI.RoundButton("M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M3 3l18 18", "#00000000", UI.Grey, 24, () => { Notes?.Mute(items[0]); ShowTab(); }, "Don't show this app's banners", false, 12);
+                var clr = UI.RoundButton(Glyph.Close, "#00000000", UI.Grey, 24, () => { foreach (var t in items) Notes?.Dismiss(t); openGroups.Remove(key); }, "Clear this app's notifications", false, 11);
+                acts.Children.Add(mute); acts.Children.Add(clr);
+                var hdr = new DockPanel { Margin = new Thickness(6, 2, 2, 6), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
+                DockPanel.SetDock(acts, Dock.Right); hdr.Children.Add(acts);
+                hdr.Children.Add(UI.Row(0, name, num, chev));
+                hdr.MouseLeftButtonUp += (s, e) => { if (e.OriginalSource is DependencyObject d && IsInside(d, acts)) return; if (!openGroups.Remove(key)) openGroups.Add(key); ShowTab(); };
+                cards.Children.Add(hdr);
+                if (open) { foreach (var t in items) cards.Children.Add(Card(t)); continue; }
+                // closed: the newest card with two slivers under it, hinting there's more
+                var stack = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                for (int i = Math.Min(2, items.Count - 1); i >= 1; i--)
+                    stack.Children.Add(new Border { CornerRadius = new CornerRadius(20), Background = UI.Br(i == 1 ? "#121214" : "#0E0E10"), Margin = new Thickness(10 * i, 0, 10 * i, -7 * i), VerticalAlignment = VerticalAlignment.Stretch });
+                var top = Card(items[0]); top.Margin = new Thickness(0);
+                stack.Children.Add(top);
+                stack.Margin = new Thickness(0, 0, 0, 22);
+                cards.Children.Add(stack);
             }
             var scroll = new ScrollViewer { Content = cards, MaxHeight = 440, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, PanningMode = PanningMode.VerticalOnly };
             col.Children.Add(scroll);

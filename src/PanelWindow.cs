@@ -25,7 +25,8 @@ namespace Island
 
         readonly Stats stats; readonly Media media;
         readonly Grid pages = new Grid();
-        readonly ScrollViewer mainPage, wifiPage, btPage, soundPage, powerPage;
+        readonly ScrollViewer mainPage, wifiPage, btPage, soundPage, powerPage, calPage;
+        DateTime calMonth = DateTime.Today; TextBlock calTitle; System.Windows.Controls.Primitives.UniformGrid calGrid;
         DateTime hiddenAt = DateTime.MinValue;
         public bool StayOpen;
         Rect anchor;
@@ -60,6 +61,7 @@ namespace Island
             btPage = Scroll(BuildBt());
             soundPage = Scroll(BuildSound());
             powerPage = Scroll(BuildPower());
+            calPage = Scroll(BuildCalendar()); pages.Children.Add(calPage);
             pages.Children.Add(mainPage); pages.Children.Add(wifiPage); pages.Children.Add(btPage); pages.Children.Add(soundPage); pages.Children.Add(powerPage);
             Content = pages;
             ShowPage(mainPage);
@@ -203,7 +205,8 @@ namespace Island
 
             // date + battery
             dayName = UI.Text("", 11, "#FFFFFF", true); dayNum = UI.Text("", 30, "#FFFFFF", true); month = UI.Text("", 11, "#E6FFFFFF");
-            var dateTile = new Border { Height = 118, CornerRadius = new CornerRadius(18), Background = UI.Br(UI.Blue), Padding = new Thickness(Pad), Margin = new Thickness(0, 0, Gap / 2, 0), Child = Stack(2, dayName, dayNum, month) };
+            var dateTile = new Border { Height = 118, CornerRadius = new CornerRadius(18), Background = UI.Br(UI.Blue), Padding = new Thickness(Pad), Margin = new Thickness(0, 0, Gap / 2, 0), Child = Stack(2, dayName, dayNum, month), Cursor = Cursors.Hand, ToolTip = "Calendar" };
+            dateTile.MouseLeftButtonUp += (s, e) => { calMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); FillCalendar(); ShowPage(calPage); };
             battPct = UI.Text("", 20, "#111111", true); battStatus = UI.Text("", 10, "#3C3C43", true); battTime = UI.Text("", 10, "#3C3C43");
             var cells = new Grid { Height = 24, Margin = new Thickness(0, 6, 0, 6) };
             for (int i = 0; i < 4; i++)
@@ -444,6 +447,47 @@ namespace Island
                     }
                     list.Children.Add(row);
                 }
+            }
+        }
+
+        // ================= Calendar page =================
+        UIElement BuildCalendar()
+        {
+            calTitle = UI.Text("", 15, UI.White, true);
+            var prev = UI.RoundButton(Back, UI.Track, UI.White, 28, () => { calMonth = calMonth.AddMonths(-1); FillCalendar(); }, "Previous month");
+            var next = UI.RoundButton(Chevron, UI.Track, UI.White, 28, () => { calMonth = calMonth.AddMonths(1); FillCalendar(); }, "Next month");
+            next.Margin = new Thickness(6, 0, 0, 0);
+            var nav = new StackPanel { Orientation = Orientation.Horizontal }; nav.Children.Add(prev); nav.Children.Add(next);
+            var head = new DockPanel { Margin = new Thickness(4, 0, 0, 10) };
+            DockPanel.SetDock(nav, Dock.Right); head.Children.Add(nav); head.Children.Add(calTitle);
+            var dow = new System.Windows.Controls.Primitives.UniformGrid { Columns = 7, Margin = new Thickness(0, 0, 0, 4) };
+            var fmt = System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat;
+            for (int i = 0; i < 7; i++)
+            {
+                var t = UI.Text(fmt.AbbreviatedDayNames[((int)fmt.FirstDayOfWeek + i) % 7].Substring(0, 2), 10, UI.Grey, true);
+                t.HorizontalAlignment = HorizontalAlignment.Center; dow.Children.Add(t);
+            }
+            calGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 7, Rows = 6 };
+            var today = Pill("Today", () => { calMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); FillCalendar(); });
+            var app = Pill("Open Calendar", () => { Hide(); Run("outlookcal:"); }, 8);
+            var links = new StackPanel { Orientation = Orientation.Horizontal }; links.Children.Add(today); links.Children.Add(app);
+            return Stack(Gap, PageHeader("Calendar", null), Card(Stack(0, head, dow, calGrid)), links);
+        }
+
+        void FillCalendar()
+        {
+            calMonth = new DateTime(calMonth.Year, calMonth.Month, 1);
+            calTitle.Text = calMonth.ToString("MMMM yyyy");
+            calGrid.Children.Clear();
+            int first = ((int)calMonth.DayOfWeek - (int)System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek + 7) % 7;
+            var start = calMonth.AddDays(-first);
+            for (int i = 0; i < 42; i++)
+            {
+                var d = start.AddDays(i);
+                bool inMonth = d.Month == calMonth.Month, isToday = d == DateTime.Today;
+                var t = UI.Text(d.Day.ToString(), 12, isToday ? "#FFFFFF" : inMonth ? UI.White : "#55FFFFFF", isToday);
+                t.HorizontalAlignment = HorizontalAlignment.Center;
+                calGrid.Children.Add(new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Margin = new Thickness(1), Background = UI.Br(isToday ? UI.Blue : "#00000000"), Child = t, ToolTip = d.ToLongDateString() });
             }
         }
 
