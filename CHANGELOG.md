@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Files**: copies (and moves to another drive) show real progress in a new card: percent done, a segmented bar, files or size done, speed, time left, and a ⋯ menu to pause, resume or cancel. Details view columns can be resized by dragging; tabs can be dragged to reorder, or out of the window to open in their own window.
+- Fixed: in the Settings window only the first page worked; tabs, switches and buttons now respond.
+- Control Centre: **Running in the background** shows apps that have an icon in Windows' tray, with their icons; click to open one. A **Battery** card shows power in use, time left from the real drain, and battery health.
+- Fixed: the Sound page found no devices and the Mic tile stayed grey.
 - **Control Centre**: more quick toggles (Airplane mode, Energy saver, Night light, Focus, Mobile hotspot, Microphone) and shortcuts (Cast, Nearby sharing, Live captions, Accessibility). A **Sound** page to pick the speakers, headphones or microphone in use, a **Power** page (Lock, Sleep, Sign out, Restart, Shut down; the last three need a second click) and a month **calendar** behind the date tile.
 - **Settings window** in the app's own style (General, Dock, Files, Notifications, About), replacing editing settings.json in Notepad. Pinned apps can be added, reordered and removed there, and muted apps unmuted. It opens once as a welcome, from the dock menus and from the gear in the Control Centre.
 - Update check: once a day the app asks GitHub for a newer release and says so in the island. Settings › About also has "Check for updates".
