@@ -66,7 +66,7 @@ namespace Island
             grid.Children.Add(side);
 
             // content
-            scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content, Padding = new Thickness(26, 14, 22, 22) };
+            scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, PanningMode = PanningMode.VerticalOnly, Content = content, Padding = new Thickness(26, 14, 22, 22) };
             var close = UI.RoundButton(Glyph.Close, "#00000000", UI.Grey, 30, Close, "Close");
             var min = UI.RoundButton("M6 12h12", "#00000000", UI.Grey, 30, () => WindowState = WindowState.Minimized, "Minimise");
             var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 10, 0) };

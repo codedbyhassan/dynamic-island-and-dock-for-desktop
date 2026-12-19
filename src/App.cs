@@ -196,6 +196,7 @@ namespace Island
             if (settings.HideWindowsTaskbar) Taskbar.Hide();
             Taskbar.Enforce();
             CheckForUpdate();
+            if (!settings.Welcomed) { settings.Welcomed = true; settings.Save(); app.Dispatcher.BeginInvoke(new Action(() => SettingsWindow.Open("general")), DispatcherPriority.ApplicationIdle); }
             dock.Tick(); island.Tick();
             dock.Show(); island.Show();
             if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--show-panel") { panel.StayOpen = true; panel.Toggle(dock.PillScreenRect()); }

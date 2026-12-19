@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Control Centre**: more quick toggles (Airplane mode, Energy saver, Night light, Focus, Mobile hotspot, Microphone) and shortcuts (Cast, Nearby sharing, Live captions, Accessibility). A **Sound** page to pick the speakers, headphones or microphone in use, a **Power** page (Lock, Sleep, Sign out, Restart, Shut down; the last three need a second click) and a month **calendar** behind the date tile.
+- **Settings window** in the app's own style (General, Dock, Files, Notifications, About), replacing editing settings.json in Notepad. Pinned apps can be added, reordered and removed there, and muted apps unmuted. It opens once as a welcome, from the dock menus and from the gear in the Control Centre.
+- Update check: once a day the app asks GitHub for a newer release and says so in the island. Settings › About also has "Check for updates".
+- **Focus**: keeps notification banners quiet; they still collect in the Notifications tab.
+- Notifications tab: grouped by app as a stack you can open, with Clear and Mute for each app.
+- Dock: recent files (recent folders for File Explorer) in each app's right-click menu, "New private window" for browsers, an orange dot and a bounce when an app wants attention, and **Win+1…9** open the dock's apps while the Windows taskbar is hidden.
+- **Files**: a Recycle Bin page (put back, delete for good, restore all, empty), a preview in the details pane (text and code, the first page of PDFs, audio and video), type a name to jump to it, Ctrl+mouse wheel switches between Details, List, Icons and Gallery, Ctrl+Shift+T reopens a closed tab, and pictures can be rotated or set as the desktop background.
+
 - **Files**: drag across empty space to box-select, and drag several selected items at once (with a preview that shows how many). Hovering a folder while dragging opens it; the folder under the pointer lights up.
 - **Files**: a new right-click menu in the window's own style, with quick Cut / Copy / Rename / Copy path / Delete buttons, Duplicate, Move to, Copy to, Compress to ZIP, Extract here, Create shortcut, Pin, Open with and Delete permanently. Windows' full menu is still there under "Show more options" (or Shift+right-click).
 - **Files**: a redesigned rename card that checks the name as you type (invalid characters, names already taken, reserved names), asks before changing a file's type, and Tab moves on to the next item. Renaming several items at once numbers them or finds and replaces.

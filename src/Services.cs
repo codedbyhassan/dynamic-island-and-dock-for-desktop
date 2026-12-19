@@ -551,6 +551,7 @@ namespace Island
         public static Settings Current;
         public DateTime LastUpdateCheck { get; set; }
         public string SkippedUpdate { get; set; }
+        public bool Welcomed { get; set; }               // the settings window has been shown once, as a welcome
         public bool ReplaceWindowsFlyouts { get; set; } = true;   // volume/media keys, Win+A, Win+N go to the island instead of Windows' popups
         /// The island is tucked away into a small bar.
         public bool IslandHidden { get; set; }
