@@ -221,25 +221,31 @@ namespace Island
         /// A card at the bottom right while something runs; it only shows if the work takes more than a moment.
         IDisposable Busy(string text)
         {
-            var bar = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Br(P.Line), ClipToBounds = true, Margin = new Thickness(0, 10, 0, 0) };
-            var run = new Border { Width = 70, Height = 4, CornerRadius = new CornerRadius(2), Background = Br(P.Accent), HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = new TranslateTransform(-70, 0) };
-            bar.Child = run;
-            var label = Txt(text, 12.5, P.Text, true);
+            // same look as the transfer card: folder + title, a segmented bar, with a lit stretch sweeping across
+            const int Ticks = 40;
+            var segs = new UniformGrid { Rows = 1, Columns = Ticks };
+            var ticks = new Border[Ticks];
+            for (int i = 0; i < Ticks; i++) { ticks[i] = new Border { CornerRadius = new CornerRadius(2), Margin = new Thickness(1.2, 0, 1.2, 0) }; segs.Children.Add(ticks[i]); }
+            var bar = new Border { Height = 28, CornerRadius = new CornerRadius(8), Background = Br(P.Dark ? "#2E2E36" : "#E7E7EA"), BorderBrush = Br(P.Line), BorderThickness = new Thickness(1), Padding = new Thickness(3, 4, 3, 4), Child = segs, Margin = new Thickness(0, 12, 0, 0) };
+            var folder = Ico(G.Folder, P.Sub, 16, 1.7); folder.Margin = new Thickness(0, 0, 9, 0);
+            var label = Row(0, folder, Txt(text, 13.5, P.Sub));
             var card = new Border
             {
-                Tag = "busy", Width = 290, Background = Br(P.Menu), BorderBrush = Br(P.Line), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(P.Radius + 4),
-                Padding = new Thickness(16, 12, 16, 14), Effect = Shadow(P.Dark ? 0.5 : 0.18, 22), Child = Col(label, bar),
+                Tag = "busy", Width = 340, Background = Br(P.Menu), BorderBrush = Br(P.Line), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(18, 14, 18, 16), Effect = Shadow(P.Dark ? 0.5 : 0.12, 26), Child = Col(label, bar),
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 20, 44), Opacity = 0
             };
-            var show = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-            show.Tick += (s, e) =>
+            var on = Br("#F7931E"); int pos = -10;
+            var sweep = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
+            sweep.Tick += (s, e) =>
             {
-                show.Stop();
-                toastLayer?.Children.Add(card); Fade(card, 1, 160);
-                ((TranslateTransform)run.RenderTransform).BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-70, 290, TimeSpan.FromMilliseconds(1100)) { RepeatBehavior = RepeatBehavior.Forever });
+                pos = pos >= Ticks ? -10 : pos + 1;
+                for (int i = 0; i < Ticks; i++) ticks[i].Background = i >= pos && i < pos + 10 ? on : Brushes.Transparent;
             };
+            var show = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+            show.Tick += (s, e) => { show.Stop(); toastLayer?.Children.Add(card); Fade(card, 1, 160); sweep.Start(); };
             show.Start();
-            return new Done(() => { show.Stop(); toastLayer?.Children.Remove(card); });
+            return new Done(() => { show.Stop(); sweep.Stop(); toastLayer?.Children.Remove(card); });
         }
         sealed class Done : IDisposable { readonly Action a; public Done(Action a) { this.a = a; } public void Dispose() => a(); }
 

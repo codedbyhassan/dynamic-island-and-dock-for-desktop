@@ -499,6 +499,7 @@ namespace Island
                 if (on) { b.Background = Br(StyleName == "midnight" ? P.CardAlt : P.Card); b.BorderBrush = Br(P.Line); }
                 b.Click += (s, e) => { tab = ft; Build(); Load(true); };
                 b.MouseUp += (s, e) => { if (e.ChangedButton == MouseButton.Middle) CloseTab(ft); };
+                TabDrag(b, ft);
                 sp.Children.Add(b);
             }
             var add = new Button { Style = (Style)Resources["IconBtn"], Width = 28, Height = 28, Content = Ico(G.Plus, P.Sub, 13, 2), ToolTip = Tip("New tab (Ctrl+T)"), Margin = new Thickness(2, 0, 0, 4), VerticalAlignment = VerticalAlignment.Center };
@@ -1069,7 +1070,7 @@ namespace Island
                     <TextBlock DockPanel.Dock='Right' Text='{{Binding Sub}}' Foreground='{P.Sub}' FontSize='12' VerticalAlignment='Center' Margin='12,0,12,0'/>
                     <TextBlock Text='{{Binding Display}}' Foreground='{P.Text}' FontSize='13' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/></DockPanel></DataTemplate>",
                 "details" => $@"<DataTemplate {ns}><Grid Height='32' Opacity='{{Binding Opacity}}'>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width='*'/><ColumnDefinition Width='180'/><ColumnDefinition Width='160'/><ColumnDefinition Width='90'/></Grid.ColumnDefinitions>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width='*'/><ColumnDefinition Width='{ColW(0)}'/><ColumnDefinition Width='{ColW(1)}'/><ColumnDefinition Width='{ColW(2)}'/></Grid.ColumnDefinitions>
                     <DockPanel><Image Source='{{Binding Icon}}' Width='20' Height='20' Margin='10,0,10,0' RenderOptions.BitmapScalingMode='HighQuality'/><StackPanel VerticalAlignment='Center'><TextBlock Text='{{Binding Display}}' Foreground='{P.Text}' FontSize='13' TextTrimming='CharacterEllipsis'/><TextBlock Text='{{Binding Folder}}' Foreground='{P.Sub}' FontSize='10.5' TextTrimming='CharacterEllipsis'><TextBlock.Style><Style TargetType='TextBlock'><Style.Triggers><Trigger Property='Text' Value=''><Setter Property='Visibility' Value='Collapsed'/></Trigger><Trigger Property='Text' Value='{{x:Null}}'><Setter Property='Visibility' Value='Collapsed'/></Trigger></Style.Triggers></Style></TextBlock.Style></TextBlock></StackPanel></DockPanel>
                     <TextBlock Grid.Column='1' Text='{{Binding ModifiedText}}' Foreground='{P.Sub}' FontSize='12' VerticalAlignment='Center'/>
                     <TextBlock Grid.Column='2' Text='{{Binding TypeName}}' Foreground='{P.Sub}' FontSize='12' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
@@ -1083,10 +1084,17 @@ namespace Island
             return (DataTemplate)XamlReader.Parse(x);
         }
 
+        int ColW(int i)
+        {
+            var parts = (Settings.FilesColumns ?? "").Split(',');
+            int[] def = { 180, 160, 90 };
+            return i < parts.Length && int.TryParse(parts[i], out var w) && w >= 60 ? Math.Min(420, w) : def[i];
+        }
+
         FrameworkElement DetailsHeader()
         {
             var g = new Grid { Height = 30, Margin = new Thickness(0, 0, 18, 4) };
-            foreach (var w in new[] { new GridLength(1, GridUnitType.Star), new GridLength(180), new GridLength(160), new GridLength(90) }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+            foreach (var w in new[] { new GridLength(1, GridUnitType.Star), new GridLength(ColW(0)), new GridLength(ColW(1)), new GridLength(ColW(2)) }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
             var cols = new[] { ("Name", "name"), ("Date modified", "modified"), ("Type", "type"), ("Size", "size") };
             for (int i = 0; i < cols.Length; i++)
             {
@@ -1096,6 +1104,21 @@ namespace Island
                 var b = new Button { Style = (Style)Resources["CrumbBtn"], Content = t, HorizontalAlignment = i == 3 ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin = new Thickness(i == 0 ? 6 : 0, 0, i == 3 ? 6 : 0, 0) };
                 b.Click += (s, e) => { if (SortKey == key) SortDesc = !SortDesc; else { SortKey = key; SortDesc = false; } Settings.Save(); Build(); Load(true); };
                 Grid.SetColumn(b, i); g.Children.Add(b);
+            }
+            // drag a column's left edge to resize it, like File Explorer (the Name column takes what's left)
+            for (int i = 1; i < 4; i++)
+            {
+                int col = i;
+                var grip = new System.Windows.Controls.Primitives.Thumb { Width = 9, Cursor = Cursors.SizeWE, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-5, 4, 0, 4), Opacity = 0.0001 };
+                grip.MouseEnter += (s, e) => grip.Opacity = 0.35; grip.MouseLeave += (s, e) => grip.Opacity = 0.0001;
+                grip.Background = Br(P.Accent);
+                grip.DragDelta += (s, e) => { var cd = g.ColumnDefinitions[col]; cd.Width = new GridLength(Math.Max(60, Math.Min(420, cd.Width.Value - e.HorizontalChange))); };
+                grip.DragCompleted += (s, e) =>
+                {
+                    Settings.FilesColumns = string.Join(",", Enumerable.Range(1, 3).Select(c => (int)g.ColumnDefinitions[c].Width.Value)); Settings.Save();
+                    if (list != null && Settings.FilesView == "details") list.ItemTemplate = Template("details");
+                };
+                Grid.SetColumn(grip, col); g.Children.Add(grip);
             }
             var wrap = new Grid(); wrap.Children.Add(g); wrap.Children.Add(new Border { Height = 1, Background = Br(P.Line), VerticalAlignment = VerticalAlignment.Bottom });
             return wrap;

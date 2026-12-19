@@ -40,7 +40,7 @@ namespace Island
         PillSlider bright, volume; FrameworkElement brightRow; TextBlock brightPct, volPct;
         TextBlock headDate, dayName, dayNum, month, battPct, battStatus, battTime, ipText, down, up;
         readonly Border[] battCells = new Border[4];
-        TextBlock battUse, battLeft, battLeftCap, battHealth, battNote; Border battWear, battCard;
+        TextBlock battUse, battLeft, battLeftCap, battHealth, battNote; Border battWear, battCard; WrapPanel trayRow; Border trayCard;
         Ring cpu, ram, disk;
         Border mediaCard, mediaArt; TextBlock mediaTitle, mediaSub; Border mediaPlay; string mediaKey;
 
@@ -234,6 +234,10 @@ namespace Island
             battCard = Card(Stack(0, SectionLabel("Battery"), statsRow, wearTrack, battNote));
             battCard.Visibility = Visibility.Collapsed;
 
+            trayRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            trayCard = Card(Stack(0, SectionLabel("Running in the background"), trayRow), new Thickness(Pad, Pad, Pad, Pad - 6));
+            trayCard.Visibility = Visibility.Collapsed;
+
             // system
             cpu = new Ring(42, 5, UI.Yellow, UI.Track, 10); ram = new Ring(42, 5, UI.Purple, UI.Track, 10); disk = new Ring(42, 5, UI.Cyan, UI.Track, 10);
             down = UI.Text("", 11, UI.Green); up = UI.Text("", 11, UI.Cyan);
@@ -247,7 +251,30 @@ namespace Island
                 ActionButton(Glyph.Chart, "Tasks", () => { Hide(); Run("taskmgr.exe"); }),
                 ActionButton(PowerG, "Power", () => { ShowPage(powerPage); })));
 
-            return Stack(Gap, Card(header, new Thickness(Pad + 2, 10, Pad + 2, 10)), Card(grid, new Thickness(8)), Card(quick, new Thickness(6, 10, 6, 2)), sliders, mediaCard, tiles, battCard, sys, actions);
+            return Stack(Gap, Card(header, new Thickness(Pad + 2, 10, Pad + 2, 10)), Card(grid, new Thickness(8)), Card(quick, new Thickness(6, 10, 6, 2)), sliders, trayCard, mediaCard, tiles, battCard, sys, actions);
+        }
+
+        // ---- background apps (the tray) ----
+        void RefreshTray()
+        {
+            var apps = TrayApps.Running();
+            trayRow.Children.Clear();
+            trayCard.Visibility = apps.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            foreach (var a in apps)
+            {
+                var app = a;
+                var box = new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(12), Background = UI.Br(UI.Track), Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand, ToolTip = app.Tip };
+                box.Child = app.Icon != null ? new Image { Source = app.Icon, Width = 20, Height = 20 } : (UIElement)UI.Icon(Glyph.Windows, UI.Grey, 16);
+                System.Windows.Automation.AutomationProperties.SetName(box, app.Tip);
+                box.MouseEnter += (s, e) => box.Background = UI.Br("#3A3A3C"); box.MouseLeave += (s, e) => box.Background = UI.Br(UI.Track);
+                box.MouseLeftButtonUp += (s, e) => { Hide(); TrayApps.Open(app); };
+                var m = new ContextMenu();
+                var open = new MenuItem { Header = "Open " + app.Tip }; open.Click += (s, e) => { Hide(); TrayApps.Open(app); };
+                var loc = new MenuItem { Header = "Open file location" }; loc.Click += (s, e) => { Hide(); TrayApps.Reveal(app); };
+                m.Items.Add(open); m.Items.Add(loc);
+                box.ContextMenu = m;
+                trayRow.Children.Add(box);
+            }
         }
 
         static void Stat(out TextBlock value, out TextBlock caption)
@@ -725,7 +752,7 @@ namespace Island
                 mediaPlay.Child = UI.Icon(media.Playing ? Glyph.Pause : Glyph.Play, "#000", 14, 2, true);
             }
             if (!full) return;
-            RefreshTiles();
+            RefreshTiles(); RefreshTray();
             double v = Audio.Volume; volume.Value = v; volPct.Text = Math.Round(v * 100) + "%";
             int br = Brightness.Get();
             brightRow.Visibility = br < 0 ? Visibility.Collapsed : Visibility.Visible;

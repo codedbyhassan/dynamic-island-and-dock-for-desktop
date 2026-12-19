@@ -573,6 +573,7 @@ namespace Island
         public bool FilesHidden { get; set; }
         public bool FilesExtensions { get; set; } = true;
         public bool FilesDetailsPane { get; set; }
+        public string FilesColumns { get; set; } = "180,160,90";   // Details view: Date modified, Type, Size widths
         public List<string> FilesPins { get; set; } = new List<string>();
         public bool FilesReplaceExplorer { get; set; } = true;   // the dock's File Explorer and folder links open the Files window
         public bool FilesOpenFolders { get; set; } = true;       // folders opened anywhere in Windows open in the Files window

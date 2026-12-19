@@ -203,6 +203,50 @@ namespace Island
             return null;
         }
 
+        // =====================================================================================
+        // Tabs: drag to reorder, drag out of the window to open the tab in a window of its own
+        // =====================================================================================
+        [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+        [DllImport("user32.dll")] static extern bool GetCursorPos(out PT p);
+        const string TabFormat = "IslandFilesTab";
+
+        void TabDrag(Button b, FilesTab t)
+        {
+            Point start = default; bool down = false;
+            b.AllowDrop = true;
+            b.PreviewMouseLeftButtonDown += (s, e) => { start = e.GetPosition(this); down = true; };
+            b.PreviewMouseLeftButtonUp += (s, e) => down = false;
+            b.PreviewMouseMove += (s, e) =>
+            {
+                if (!down || e.LeftButton != MouseButtonState.Pressed) return;
+                var p = e.GetPosition(this);
+                if (Math.Abs(p.X - start.X) < 8 && Math.Abs(p.Y - start.Y) < 8) return;
+                down = false;
+                var result = DragDrop.DoDragDrop(b, new DataObject(TabFormat, t), DragDropEffects.Move);
+                if (result != DragDropEffects.None || !tabs.Contains(t)) return;
+                // dropped outside this window: tear the tab off into its own window
+                GetCursorPos(out var c);
+                var src = PresentationSource.FromVisual(this);
+                var m = src?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+                var at = m.Transform(new Point(c.X, c.Y));
+                if (at.X >= Left && at.X <= Left + ActualWidth && at.Y >= Top && at.Y <= Top + ActualHeight) return;
+                if (tabs.Count < 2) return;
+                var w = new FilesWindow(t.Loc) { Left = at.X - 120, Top = at.Y - 20, WindowStartupLocation = WindowStartupLocation.Manual };
+                w.Show();
+                tabs.Remove(t); if (tab == t) tab = tabs[0];
+                Build(); Load(true);
+            };
+            b.DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(TabFormat) ? DragDropEffects.Move : DragDropEffects.None; e.Handled = true; };
+            b.Drop += (s, e) =>
+            {
+                if (!(e.Data.GetData(TabFormat) is FilesTab moving) || moving == t || !tabs.Contains(moving)) return;
+                e.Handled = true;
+                int to = tabs.IndexOf(t);
+                tabs.Remove(moving); tabs.Insert(Math.Min(to, tabs.Count), moving);
+                tab = moving; Build(); Load(true);
+            };
+        }
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfo(int action, int param, string value, int flags);
         static readonly HashSet<string> ImageExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff" };
 

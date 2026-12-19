@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -63,7 +64,7 @@ namespace Island
             });
             job.Total = plan.Sum(p => p.size); job.Files = plan.Count(p => !p.dir);
 
-            var card = ProgressCard(job, $"{(move ? "Moving" : "Copying")} {Count(items.Count)} to {NameOf(target)}");
+            var card = ProgressCard(job, $"{(move ? "Moving" : "Copying")} to {NameOf(target)}", target);
             CopyResult result = CopyResult.Done;
             try
             {
@@ -114,47 +115,91 @@ namespace Island
             return (result, job);
         }
 
-        /// The progress card: title, bar, "45% · 120 MB of 260 MB · 35 MB/s · 4s left", Pause and Cancel. Returns its remover.
-        Action ProgressCard(CopyJob job, string title)
+        /// The transfer card: folder + title with a ⋯ menu (Pause / Cancel), a big "68% completed", a segmented bar,
+        /// "32 of 47 files" with the speed on the right, and a footer with the current file and time left.
+        Action ProgressCard(CopyJob job, string title, string target)
         {
-            var bar = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Br(P.Line), Margin = new Thickness(0, 10, 0, 8) };
-            var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Br(P.Accent), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
-            bar.Child = fill;
-            var head = Txt(title, 12.5, P.Text, true);
-            var line = Txt("Getting ready…", 11.5, P.Sub);
-            var file = Txt("", 11, P.Sub);
-            var pause = PillBtn("Pause", () => { });
-            var cancel = PillBtn("Cancel", () => { job.Cancel = true; job.Running.Set(); });
-            pause.Click += (s, e) =>
-            {
-                if (job.Running.IsSet) { job.Running.Reset(); ((TextBlock)pause.Content).Text = "Resume"; }
-                else { job.Running.Set(); ((TextBlock)pause.Content).Text = "Pause"; }
-            };
-            var btns = Row(8, pause, cancel); btns.Margin = new Thickness(0, 10, 0, 0); btns.HorizontalAlignment = HorizontalAlignment.Right;
+            const int Ticks = 46;
+            const string Orange = "#F7931E", Green = "#22C55E";
+            string track = P.Dark ? "#2E2E36" : "#E7E7EA";
+
+            // header: folder icon, title, ⋯ button
+            var folder = Ico(G.Folder, P.Sub, 17, 1.7); folder.Margin = new Thickness(0, 0, 9, 0);
+            var head = Txt(title, 14, P.Sub);
+            var more = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(9), Background = Br(P.Dark ? "#26FFFFFF" : "#F7F7F8"), BorderBrush = Br(P.Line), BorderThickness = new Thickness(1), Cursor = Cursors.Hand, Child = Ico("M6 12h.01M12 12h.01M18 12h.01", P.Text, 16, 2.6), ToolTip = Tip("Pause or cancel") };
+            var headRow = new DockPanel();
+            DockPanel.SetDock(more, Dock.Right); DockPanel.SetDock(folder, Dock.Left);
+            headRow.Children.Add(more); headRow.Children.Add(folder); headRow.Children.Add(head);
+
+            // big percentage
+            var pct = new TextBlock { FontFamily = UI.Font, FontSize = 30, FontWeight = FontWeights.SemiBold, Foreground = Br(P.Text), Text = "0%", VerticalAlignment = VerticalAlignment.Bottom };
+            var word = Txt("completed", 14, P.Text); word.VerticalAlignment = VerticalAlignment.Bottom; word.Margin = new Thickness(8, 0, 0, 5);
+            var pctRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 8) };
+            pctRow.Children.Add(pct); pctRow.Children.Add(word);
+
+            // segmented bar
+            var segs = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = Ticks };
+            var ticks = new Border[Ticks];
+            for (int i = 0; i < Ticks; i++) { ticks[i] = new Border { CornerRadius = new CornerRadius(2), Margin = new Thickness(1.2, 0, 1.2, 0), Background = Brushes.Transparent }; segs.Children.Add(ticks[i]); }
+            var bar = new Border { Height = 34, CornerRadius = new CornerRadius(8), Background = Br(track), BorderBrush = Br(P.Line), BorderThickness = new Thickness(1), Padding = new Thickness(3, 4, 3, 4), Child = segs };
+
+            // counts and speed
+            var count = Txt("", 14, P.Text);
+            var speedText = Txt("", 14, Green);
+            var countRow = new DockPanel { Margin = new Thickness(0, 10, 0, 14) };
+            DockPanel.SetDock(speedText, Dock.Right); countRow.Children.Add(speedText); countRow.Children.Add(count);
+
+            var top = Col(headRow, pctRow, bar, countRow);
+            top.Margin = new Thickness(18, 16, 18, 0);
+            var foot = Txt("Getting ready…", 13, P.Dark ? "#8A8A96" : "#9A9AA3");
+            var footer = new Border { BorderBrush = Br(P.Line), BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(18, 12, 18, 14), Child = foot };
+
             var card = new Border
             {
-                Tag = "busy", Width = 330, Background = Br(P.Menu), BorderBrush = Br(P.Line), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(P.Radius + 4),
-                Padding = new Thickness(16, 12, 16, 12), Effect = Shadow(P.Dark ? 0.5 : 0.18, 22), Child = Col(head, bar, line, file, btns),
+                Tag = "busy", Width = 380, Background = Br(P.Menu), BorderBrush = Br(P.Line), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16),
+                Effect = Shadow(P.Dark ? 0.5 : 0.12, 26), Child = Col(top, footer),
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 20, 44), Opacity = 0
             };
-            var sw = Stopwatch.StartNew(); long lastDone = 0; double speed = 0; var lastT = TimeSpan.Zero; bool shown = false;
+
+            // ⋯ menu: Pause / Resume, Cancel
+            more.MouseLeftButtonUp += (s, e) =>
+            {
+                var m = new ContextMenu { PlacementTarget = more, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+                bool running = job.Running.IsSet;
+                m.Items.Add(MI(running ? "Pause" : "Resume", () => { if (running) job.Running.Reset(); else job.Running.Set(); }, null, running ? "M6 5h4v14H6zM14 5h4v14h-4z" : Glyph.Play));
+                m.Items.Add(MI("Cancel", () => { job.Cancel = true; job.Running.Set(); }, null, G.Close, Danger));
+                m.Items.Add(new Separator());
+                m.Items.Add(MI("Open " + NameOf(target), () => Navigate(target, true), null, G.Folder));
+                m.IsOpen = true;
+            };
+
+            var sw = Stopwatch.StartNew(); long lastDone = 0; double speed = 0; var lastT = TimeSpan.Zero; bool shown = false; int lastLit = -1; bool lastPaused = false;
             var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
             tick.Tick += (s, e) =>
             {
                 if (!shown && sw.ElapsedMilliseconds > 350) { shown = true; toastLayer?.Children.Add(card); Fade(card, 1, 160); }
                 double frac = job.Total > 0 ? Math.Min(1, (double)job.Done / job.Total) : job.Files > 0 ? (double)job.FilesDone / job.Files : 0;
-                fill.Width = Math.Max(0, (card.Width - 34) * frac);
+                bool paused = !job.Running.IsSet;
+                int lit = (int)Math.Round(frac * Ticks);
+                if (lit != lastLit || paused != lastPaused)
+                {
+                    var on = Br(paused ? (P.Dark ? "#6B6B75" : "#B5B5BD") : Orange);
+                    for (int i = 0; i < Ticks; i++) ticks[i].Background = i < lit ? on : Brushes.Transparent;
+                    lastLit = lit; lastPaused = paused;
+                }
+                pct.Text = (int)(frac * 100) + "%";
+                word.Text = paused ? "paused" : "completed";
                 var dt = (sw.Elapsed - lastT).TotalSeconds;
-                if (dt >= 0.5 && job.Running.IsSet)
+                if (dt >= 0.5 && !paused)
                 {
                     double inst = (job.Done - lastDone) / dt;
                     speed = speed <= 0 ? inst : speed * 0.7 + inst * 0.3;   // smoothed
                     lastDone = job.Done; lastT = sw.Elapsed;
                 }
-                string eta = speed > 1 && job.Total > job.Done ? " · " + BatteryInfo.Duration((int)((job.Total - job.Done) / speed)) + " left" : "";
-                line.Text = !job.Running.IsSet ? $"Paused at {(int)(frac * 100)}%"
-                          : $"{(int)(frac * 100)}% · {Downloads.Size(job.Done)} of {Downloads.Size(job.Total)}" + (speed > 1 ? $" · {Downloads.Size((long)speed)}/s" : "") + eta;
-                file.Text = job.Current ?? "";
+                count.Text = job.Files > 1 ? $"{job.FilesDone} of {job.Files} files" : $"{Downloads.Size(job.Done)} of {Downloads.Size(job.Total)}";
+                speedText.Text = paused ? "" : speed > 1 ? Downloads.Size((long)speed) + "/s" : "";
+                string eta = !paused && speed > 1 && job.Total > job.Done ? BatteryInfo.Duration((int)((job.Total - job.Done) / speed)) + " left" : "";
+                foot.Text = string.Join(" · ", new[] { job.Current, eta, job.Files > 1 ? $"{Downloads.Size(job.Done)} of {Downloads.Size(job.Total)}" : null }.Where(x => !string.IsNullOrEmpty(x)));
             };
             tick.Start();
             return () => { tick.Stop(); toastLayer?.Children.Remove(card); };
