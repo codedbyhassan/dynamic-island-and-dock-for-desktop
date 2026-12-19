@@ -55,10 +55,12 @@ namespace Island
                 last[p] = (size, now);
                 list.Add(d);
             }
-            // a partial file that went away: the download finished (or was cancelled, then nothing is there)
-            foreach (var gone in Active.Where(a => !partials.Contains(a.Partial)))
+            ReadIdm(list, now);
+            // a download that went away: it finished (or was cancelled, then nothing is there)
+            foreach (var gone in Active.Where(a => !list.Any(x => x.Partial == a.Partial)))
             {
                 last.Remove(gone.Partial);
+                if (gone.Partial.StartsWith("idm:")) { if (gone.Target != null && File.Exists(gone.Target)) Finished?.Invoke(gone.Target); continue; }
                 string final = gone.Target ?? Path.Combine(Folder, gone.Name);
                 if (!File.Exists(final))
                 {
@@ -71,13 +73,78 @@ namespace Island
             Active = list;
         }
 
+        // ---------- Internet Download Manager ----------
+        // IDM builds files in its own folder and only puts them in place at the end, so nothing shows up in
+        // Downloads while it works. It keeps each download in HKCU\Software\DownloadManager\<id>:
+        // LocalFileName (where it will be saved), FileSize and Downloaded (8-byte numbers) and Speed.
+        static readonly Dictionary<string, DateTime> idmMoved = new Dictionary<string, DateTime>();
+
+        static void ReadIdm(List<Download> list, DateTime now)
+        {
+            try
+            {
+                using var root = Registry.CurrentUser.OpenSubKey(@"Software\DownloadManager");
+                if (root == null) return;
+                string data = null;
+                try { var app = root.GetValue("AppDataIDMFolder") as string; if (!string.IsNullOrEmpty(app)) data = Path.Combine(app, "DwnlData"); } catch { }
+                foreach (var id in root.GetSubKeyNames())
+                {
+                    if (!id.All(char.IsDigit)) continue;
+                    using var k = root.OpenSubKey(id);
+                    if (k == null) continue;
+                    long total = Num(k.GetValue("FileSize")), got = Num(k.GetValue("Downloaded"));
+                    var target = k.GetValue("LocalFileName") as string;
+                    if (total <= 0 || string.IsNullOrEmpty(target)) continue;
+                    // the pieces IDM has on disk can be ahead of what it last wrote to the registry
+                    if (data != null) got = Math.Max(got, PieceBytes(data, id));
+                    if (got >= total) continue;
+                    string key = "idm:" + id;
+                    double bps = 0;
+                    if (last.TryGetValue(key, out var l))
+                    {
+                        if (got != l.size) idmMoved[key] = now;
+                        if ((now - l.at).TotalSeconds > 0.2) bps = Math.Max(0, (got - l.size) / (now - l.at).TotalSeconds);
+                    }
+                    last[key] = (got, now);
+                    // only downloads that are actually moving (paused or failed ones stay quiet)
+                    if (!idmMoved.TryGetValue(key, out var moved) || (now - moved).TotalSeconds > 8) continue;
+                    if (bps <= 0) bps = Num(k.GetValue("Speed"));
+                    list.Add(new Download { Partial = key, Name = Path.GetFileName(target), Target = target, Received = got, Total = total, Bps = bps });
+                }
+            }
+            catch { }
+        }
+
+        static long PieceBytes(string data, string id)
+        {
+            try
+            {
+                long sum = 0;
+                foreach (var dir in Directory.EnumerateDirectories(data, "*_" + id, new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true }))
+                    foreach (var f in Directory.EnumerateFiles(dir)) try { sum += new FileInfo(f).Length; } catch { }
+                return sum;
+            }
+            catch { return 0; }
+        }
+
+        static long Num(object v) => v switch
+        {
+            byte[] b when b.Length >= 8 => BitConverter.ToInt64(b, 0),
+            byte[] b when b.Length >= 4 => BitConverter.ToUInt32(b, 0),
+            int i => (uint)i,
+            long l => l,
+            string s when long.TryParse(s, out var n) => n,
+            _ => 0
+        };
+
         /// The newest files in Downloads.
         public static List<FileInfo> Recent(int n)
         {
             try
             {
-                return new DirectoryInfo(Folder).EnumerateFiles()
-                    .Where(f => !PartialExt.Contains(f.Extension.ToLowerInvariant()) && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
+                // one level down too: IDM files downloads into category folders (Compressed, Documents, Programs…)
+                return new DirectoryInfo(Folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 1, IgnoreInaccessible = true })
+                    .Where(f => !f.Name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) && !PartialExt.Contains(f.Extension.ToLowerInvariant()) && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
                     .OrderByDescending(f => f.LastWriteTime).Take(n).ToList();
             }
             catch { return new List<FileInfo>(); }
@@ -186,10 +253,20 @@ namespace Island
     internal static class KnownFolders
     {
         [System.Runtime.InteropServices.DllImport("shell32.dll")]
-        static extern int SHGetKnownFolderPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out string path);
+        static extern int SHGetKnownFolderPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
         public static string Get(string guid, string fallback)
         {
-            try { if (SHGetKnownFolderPath(new Guid(guid), 0, IntPtr.Zero, out var p) == 0) return p; } catch { }
+            // the path comes back as UTF-16 that we must free; reading it as a plain string gave a broken path
+            try
+            {
+                if (SHGetKnownFolderPath(new Guid(guid), 0, IntPtr.Zero, out var ptr) == 0 && ptr != IntPtr.Zero)
+                {
+                    var p = System.Runtime.InteropServices.Marshal.PtrToStringUni(ptr);
+                    System.Runtime.InteropServices.Marshal.FreeCoTaskMem(ptr);
+                    if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) return p;
+                }
+            }
+            catch { }
             return fallback;
         }
         static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

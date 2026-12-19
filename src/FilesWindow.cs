@@ -798,11 +798,24 @@ namespace Island
             foreach (var i in Sort(res)) { Prepare(i); items.Add(i); }
         }
 
+        // Downloads keeps its own sort (newest first by default, like File Explorer); other folders share one.
+        bool InDownloads => tab != null && string.Equals(tab.Loc?.TrimEnd('\\'), KnownFolders.Downloads.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(tab.Search);
+        string SortKey
+        {
+            get => InDownloads ? Settings.FilesDownloadsSort ?? "modified" : Settings.FilesSort;
+            set { if (InDownloads) Settings.FilesDownloadsSort = value; else Settings.FilesSort = value; }
+        }
+        bool SortDesc
+        {
+            get => InDownloads ? Settings.FilesDownloadsSortDesc : Settings.FilesSortDesc;
+            set { if (InDownloads) Settings.FilesDownloadsSortDesc = value; else Settings.FilesSortDesc = value; }
+        }
+
         IEnumerable<FileItem> Sort(IEnumerable<FileItem> src)
         {
-            bool desc = Settings.FilesSortDesc;
+            bool desc = SortDesc;
             IOrderedEnumerable<FileItem> o = src.OrderBy(i => i.IsDir ? 0 : 1);
-            switch (Settings.FilesSort)
+            switch (SortKey)
             {
                 case "modified": o = desc ? o.ThenBy(i => i.Modified) : o.ThenByDescending(i => i.Modified); break;
                 case "size": o = desc ? o.ThenBy(i => i.Size) : o.ThenByDescending(i => i.Size); break;
@@ -886,6 +899,8 @@ namespace Island
             {
                 var files = new[] { KnownFolders.Desktop, KnownFolders.Downloads, KnownFolders.Documents, KnownFolders.Pictures, KnownFolders.Videos, KnownFolders.Music }
                     .SelectMany(f => { try { return new DirectoryInfo(f).EnumerateFiles().Where(x => (x.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && !x.Name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)).ToList(); } catch { return new List<FileInfo>(); } })
+                    .Concat(Downloads.Recent(7))   // includes Downloads' category folders
+                    .GroupBy(f => f.FullName, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
                     .OrderByDescending(f => f.LastWriteTime).Take(7).ToList();
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
@@ -1053,10 +1068,10 @@ namespace Island
             for (int i = 0; i < cols.Length; i++)
             {
                 var (label, key) = cols[i];
-                bool on = Settings.FilesSort == key;
-                var t = Txt(label + (on ? (Settings.FilesSortDesc ? "  ↓" : "  ↑") : ""), 12, on ? P.Text : P.Sub, on);
+                bool on = SortKey == key;
+                var t = Txt(label + (on ? (SortDesc ? "  ↓" : "  ↑") : ""), 12, on ? P.Text : P.Sub, on);
                 var b = new Button { Style = (Style)Resources["CrumbBtn"], Content = t, HorizontalAlignment = i == 3 ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin = new Thickness(i == 0 ? 6 : 0, 0, i == 3 ? 6 : 0, 0) };
-                b.Click += (s, e) => { if (Settings.FilesSort == key) Settings.FilesSortDesc = !Settings.FilesSortDesc; else { Settings.FilesSort = key; Settings.FilesSortDesc = false; } Settings.Save(); Build(); Load(true); };
+                b.Click += (s, e) => { if (SortKey == key) SortDesc = !SortDesc; else { SortKey = key; SortDesc = false; } Settings.Save(); Build(); Load(true); };
                 Grid.SetColumn(b, i); g.Children.Add(b);
             }
             var wrap = new Grid(); wrap.Children.Add(g); wrap.Children.Add(new Border { Height = 1, Background = Br(P.Line), VerticalAlignment = VerticalAlignment.Bottom });
@@ -1318,11 +1333,11 @@ namespace Island
             var m = new ContextMenu();
             foreach (var (k, l) in new[] { ("name", "Name"), ("modified", "Date modified"), ("type", "Type"), ("size", "Size") })
             {
-                var i = MI(l, () => { Settings.FilesSort = k; Settings.Save(); Build(); Load(true); }); i.IsCheckable = true; i.IsChecked = Settings.FilesSort == k; m.Items.Add(i);
+                var i = MI(l, () => { SortKey = k; Settings.Save(); Build(); Load(true); }); i.IsCheckable = true; i.IsChecked = SortKey == k; m.Items.Add(i);
             }
             m.Items.Add(new Separator());
-            var asc = MI("Ascending", () => { Settings.FilesSortDesc = false; Settings.Save(); Build(); Load(true); }); asc.IsCheckable = true; asc.IsChecked = !Settings.FilesSortDesc; m.Items.Add(asc);
-            var desc = MI("Descending", () => { Settings.FilesSortDesc = true; Settings.Save(); Build(); Load(true); }); desc.IsCheckable = true; desc.IsChecked = Settings.FilesSortDesc; m.Items.Add(desc);
+            var asc = MI("Ascending", () => { SortDesc = false; Settings.Save(); Build(); Load(true); }); asc.IsCheckable = true; asc.IsChecked = !SortDesc; m.Items.Add(asc);
+            var desc = MI("Descending", () => { SortDesc = true; Settings.Save(); Build(); Load(true); }); desc.IsCheckable = true; desc.IsChecked = SortDesc; m.Items.Add(desc);
             OpenMenu(m);
         }
 

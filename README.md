@@ -106,7 +106,7 @@ Add `-KeepSettings` to keep `%APPDATA%\IslandDock`.
 
 - **Clock pill.** It morphs into Live Activities for:
   - now playing;
-  - **downloads**: name, percentage and a progress line, then a "Saved" check when it finishes (Chrome, Edge, Brave, Firefox and other browsers);
+  - **downloads**: name, percentage and a progress line, then a "Saved" check when it finishes (Chrome, Edge, Brave, Firefox, other browsers and Internet Download Manager);
   - **microphone or camera in use**: which app, and for how long;
   - **volume**: a short bar whenever the volume changes, from keys, the mixer or any app;
   - **Wi‑Fi**: when you connect, switch network or drop off;
