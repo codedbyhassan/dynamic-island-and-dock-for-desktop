@@ -895,8 +895,8 @@ namespace Island
             Bounce(it);
             // File Explorer and Downloads open in the Files window (unless turned off)
             if (settings.FilesReplaceExplorer && System.IO.Path.GetFileName(it.Launch).Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)
-                && (string.IsNullOrEmpty(it.Args) || it.Key == "dl"))
-            { FilesWindow.Open(it.Key == "dl" ? "shell:Downloads" : "home"); return; }
+                && (string.IsNullOrEmpty(it.Args) || it.Key == "dl" || it.Key == "bin"))
+            { FilesWindow.Open(it.Key == "dl" ? "shell:Downloads" : it.Key == "bin" ? "bin" : "home"); return; }
             Open(it.Launch, it.Args);
         }
 

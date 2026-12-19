@@ -135,6 +135,7 @@ namespace Island
             if (p.Equals("home", StringComparison.OrdinalIgnoreCase) || p.Equals("pc", StringComparison.OrdinalIgnoreCase)) return p.ToLowerInvariant();
             if (p.Contains("20D04FE0-3AEA-1069-A2D8-08002B30309D", StringComparison.OrdinalIgnoreCase)) return "pc";
             if (p.Contains("679f85cb-0220-4080-b29b-5540cc05aab6", StringComparison.OrdinalIgnoreCase) || p.Contains("f874310e-b6b7-47dc-bc84-b9e6b38f5903", StringComparison.OrdinalIgnoreCase)) return "home";
+            if (p.Contains("645FF040-5081-101B-9F08-00AA002F954E", StringComparison.OrdinalIgnoreCase) || p.Equals("shell:RecycleBinFolder", StringComparison.OrdinalIgnoreCase) || p == "bin") return "bin";
             if (p.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
             {
                 switch (p.Substring(6).ToLowerInvariant())
@@ -505,13 +506,17 @@ namespace Island
             sp.Children.Add(add);
         }
 
-        static string TabTitle(FilesTab t) => t.Loc == "home" ? "Home" : t.Loc == "pc" ? "This PC" : NameOf(t.Loc);
+        static string TabTitle(FilesTab t) => t.Loc == "home" ? "Home" : t.Loc == "bin" ? "Recycle Bin" : t.Loc == "pc" ? "This PC" : NameOf(t.Loc);
         static string NameOf(string loc) { var n = System.IO.Path.GetFileName(loc.TrimEnd('\\')); return string.IsNullOrEmpty(n) ? loc.TrimEnd('\\') : n; }
 
         void NewTab(string loc) { var t = new FilesTab { Loc = Normalize(loc) ?? "home" }; tabs.Add(t); tab = t; Build(); Load(true); }
+        readonly Stack<string> closedTabs = new Stack<string>();
+        void ReopenTab() { if (closedTabs.Count > 0) NewTab(closedTabs.Pop()); }
+
         void CloseTab(FilesTab t)
         {
             if (tabs.Count == 1) { Close(); return; }
+            closedTabs.Push(t.Loc);
             int i = tabs.IndexOf(t); tabs.Remove(t);
             if (tab == t) tab = tabs[Math.Max(0, i - 1)];
             Build(); Load(true);
@@ -659,6 +664,7 @@ namespace Island
         void Go(string loc)
         {
             if (loc == null) return;
+            if (Normalize(loc) == "bin") { Navigate(loc, true); return; }
             if (loc.StartsWith("shell:") || loc.StartsWith("::")) { ShellOps.OpenInExplorer(loc); return; }   // Recycle Bin, Network …
             Navigate(loc, true);
         }
@@ -678,7 +684,7 @@ namespace Island
         void GoForward() { if (tab.Fwd.Count == 0) return; tab.Back.Push(tab.Loc); tab.Loc = tab.Fwd.Pop(); tab.Search = ""; Build(); Load(false); }
         void GoUp()
         {
-            if (tab.Loc == "home" || tab.Loc == "pc") { if (tab.Loc == "pc") Navigate("home", true); return; }
+            if (tab.Loc == "home" || tab.Loc == "pc" || tab.Loc == "bin") { if (tab.Loc != "home") Navigate("home", true); return; }
             var parent = Directory.GetParent(tab.Loc.TrimEnd('\\'));
             Navigate(parent?.FullName ?? "pc", true);
         }
@@ -700,6 +706,7 @@ namespace Island
 
             if (string.IsNullOrEmpty(tab.Search) && tab.Loc == "home") { list = null; content.Content = HomePage(); Status(); return; }
             if (string.IsNullOrEmpty(tab.Search) && tab.Loc == "pc") { list = null; content.Content = PcPage(); Status(); return; }
+            if (tab.Loc == "bin") { list = null; content.Content = BinPage(); Status(); return; }
 
             var keep = keepSelection && list != null ? list.SelectedItems.Cast<FileItem>().Select(i => i.Path).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
             if (list == null || !(content.Content is FrameworkElement fe && fe.Tag as string == "listing")) content.Content = Listing();
@@ -992,7 +999,7 @@ namespace Island
             var grid = new UniformGrid { Columns = 6, Margin = new Thickness(-6, 10, -6, 0) };
             foreach (var p in Places().Skip(1).Take(6)) grid.Children.Add(FolderCard(p));
             col.Children.Add(grid);
-            var other = Row(8, PillBtn("Network", () => ShellOps.OpenInExplorer("shell:NetworkPlacesFolder")), PillBtn("Recycle Bin", () => ShellOps.OpenInExplorer("shell:RecycleBinFolder")), PillBtn("Control Panel", () => ShellOps.Open("control.exe")));
+            var other = Row(8, PillBtn("Network", () => ShellOps.OpenInExplorer("shell:NetworkPlacesFolder")), PillBtn("Recycle Bin", () => Navigate("bin", true)), PillBtn("Control Panel", () => ShellOps.Open("control.exe")));
             other.Margin = new Thickness(0, 20, 0, 0); col.Children.Add(other);
             return Scroll(col);
         }
@@ -1016,6 +1023,18 @@ namespace Island
                 list.ItemsPanel = (ItemsPanelTemplate)XamlReader.Parse("<ItemsPanelTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><WrapPanel/></ItemsPanelTemplate>");
             }
             list.ItemTemplate = Template(view);
+            // type a name to jump to it, and Ctrl+wheel to change how big things are, like File Explorer
+            list.IsTextSearchEnabled = true; TextSearch.SetTextPath(list, "Name");
+            list.PreviewMouseWheel += (s, e) =>
+            {
+                if (Keyboard.Modifiers != ModifierKeys.Control) return;
+                e.Handled = true;
+                var order = new[] { "details", "list", "icons", "gallery" };
+                int i = Array.IndexOf(order, Settings.FilesView); if (i < 0) i = 2;
+                int j = Math.Max(0, Math.Min(order.Length - 1, i + (e.Delta > 0 ? 1 : -1)));
+                if (j == i) return;
+                Settings.FilesView = order[j]; Settings.Save(); Build(); Load(true);
+            };
             list.MouseDoubleClick += (s, e) => { if (ItemAt(e) is FileItem it) OpenItem(it, Keyboard.Modifiers.HasFlag(ModifierKeys.Control)); };
             list.PreviewMouseRightButtonDown += (s, e) =>
             {
@@ -1201,6 +1220,7 @@ namespace Island
             if (k == Key.F5) { H(() => Load(true)); return; }
             if (mod == ModifierKeys.Control && (k == Key.E || k == Key.F)) { H(() => { searchBox?.Focus(); searchBox?.SelectAll(); }); return; }
             if (mod == ModifierKeys.Control && k == Key.L || k == Key.F4 && mod == ModifierKeys.None) { H(() => { if (crumbs is DockPanel dp) EditAddress(dp); }); return; }
+            if (mod == (ModifierKeys.Control | ModifierKeys.Shift) && k == Key.T) { H(ReopenTab); return; }
             if (mod == ModifierKeys.Control && k == Key.T) { H(() => NewTab(tab.Loc)); return; }
             if (mod == ModifierKeys.Control && k == Key.W) { H(() => CloseTab(tab)); return; }
             if (mod == ModifierKeys.Control && k == Key.N) { H(() => Open(tab.Loc)); return; }
@@ -1361,7 +1381,7 @@ namespace Island
         void Status(string busy = null)
         {
             string left;
-            if (list == null) left = tab.Loc == "home" ? "Home" : "This PC";
+            if (list == null) left = tab.Loc == "home" ? "Home" : tab.Loc == "bin" ? "Recycle Bin" : "This PC";
             else
             {
                 var s = Selected;
@@ -1383,8 +1403,13 @@ namespace Island
             var it = s[0];
             var img = new Image { Source = it.Icon, Height = 170, Stretch = Stretch.Uniform, Margin = new Thickness(0, 4, 0, 16), RenderTransformOrigin = new Point(0.5, 0.5) };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-            if (!it.IsDir) FileIcons.Thumb(it.Path, 256, t => img.Source = t);
-            col.Children.Add(img);
+            var preview = s.Count == 1 ? Preview(it) : null;
+            if (preview != null) col.Children.Add(preview);
+            else
+            {
+                if (!it.IsDir) FileIcons.Thumb(it.Path, 256, t => img.Source = t);
+                col.Children.Add(img);
+            }
             var name = Txt(s.Count > 1 ? s.Count + " items selected" : it.Name, 15, P.Text, true); name.TextWrapping = TextWrapping.Wrap; col.Children.Add(name);
             if (s.Count == 1)
             {

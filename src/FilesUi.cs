@@ -503,6 +503,11 @@ namespace Island
                     m.Items.Add(MI("Open in new window", () => Open(it.Path), null, G.Window));
                 }
                 if (one && !it.IsDir) m.Items.Add(MI("Open with…", () => OpenWith(it), null, G.Apps));
+                if (one && ImageExt.Contains(it.Ext))
+                {
+                    m.Items.Add(MI("Set as desktop background", () => { if (SystemParametersInfo(0x14, 0, it.Path, 3)) Toast("Desktop background set", glyph: G.Picture); }, null, G.Picture));
+                    m.Items.Add(MI("Rotate right", () => Rotate(it), null, G.Undo));
+                }
                 m.Items.Add(new Separator());
                 m.Items.Add(MI("Duplicate", Duplicate, null, G.Duplicate));
                 m.Items.Add(MoveCopyMenu("Move to", true, sel)); m.Items.Add(MoveCopyMenu("Copy to", false, sel));
