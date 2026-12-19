@@ -245,12 +245,26 @@ namespace Island
             return item;
         }
 
+        /// "Open folders in Files": the dock's File Explorer, Downloads and every folder opened in Windows use the Files window.
+        MenuItem FilesItem(ContextMenu m)
+        {
+            var item = new MenuItem { Header = "Open folders in Files", IsCheckable = true };
+            m.Opened += (s, e) => item.IsChecked = settings.FilesReplaceExplorer;
+            item.Click += (s, e) =>
+            {
+                settings.FilesReplaceExplorer = settings.FilesOpenFolders = item.IsChecked; settings.Save();
+                FilesIntegration.Apply(item.IsChecked);
+            };
+            return item;
+        }
+
         /// Right-click on an empty part of the dock.
         ContextMenu DockMenu()
         {
             var m = new ContextMenu(); m.Opened += (s, e) => openMenus++; m.Closed += (s, e) => openMenus = Math.Max(0, openMenus - 1);
             m.Items.Add(KeepOnScreenItem(m));
             m.Items.Add(WindowsIconsItem(m));
+            m.Items.Add(FilesItem(m));
             var edit = new MenuItem { Header = "Edit pinned apps (settings.json)" };
             edit.Click += (s, e) => Open("notepad.exe", "\"" + System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "IslandDock", "settings.json") + "\"");
             m.Items.Add(edit);
@@ -262,6 +276,7 @@ namespace Island
             var m = new ContextMenu(); m.Opened += (s, e) => openMenus++; m.Closed += (s, e) => openMenus = Math.Max(0, openMenus - 1);
             m.Items.Add(KeepOnScreenItem(m));
             m.Items.Add(WindowsIconsItem(m));
+            m.Items.Add(FilesItem(m));
             var toastsItem = new MenuItem { Header = "Show notifications in the island", IsCheckable = true };
             toastsItem.Click += (s, e) => { settings.IslandToasts = toastsItem.IsChecked; settings.Save(); ToastsToggled?.Invoke(settings.IslandToasts); };
             m.Opened += (s, e) => toastsItem.IsChecked = settings.IslandToasts;
@@ -789,8 +804,12 @@ namespace Island
         void Launch(Item it)
         {
             if (string.IsNullOrEmpty(it.Launch)) return;
-            Open(it.Launch, it.Args);
             Bounce(it);
+            // File Explorer and Downloads open in the Files window (unless turned off)
+            if (settings.FilesReplaceExplorer && System.IO.Path.GetFileName(it.Launch).Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrEmpty(it.Args) || it.Key == "dl"))
+            { FilesWindow.Open(it.Key == "dl" ? "shell:Downloads" : "home"); return; }
+            Open(it.Launch, it.Args);
         }
 
         static void Open(string file, string args)

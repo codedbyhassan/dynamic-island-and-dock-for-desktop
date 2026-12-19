@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Files**: a new File Explorer window in three styles (Dashboard, Midnight, Minimal), each in light and dark, following Windows' theme. It has a Home page, This PC, tabs, search, four views with thumbnails, Windows' own right-click menu, file operations with Undo, drag and drop, and a details pane. It opens from the dock, Win+E and any folder opened in Windows; one dock menu tick turns that off.
+- Island: new Live Activities for **downloads** (with a "Saved" check), **microphone/camera in use**, **volume** changes and **Wi‑Fi** changes.
+- Island: new **Downloads** tab, and the System tab now has a live network graph and shows what's using the mic or camera.
+- Starts straight away at sign-in, so the Windows taskbar no longer shows first.
+- README screenshots.
+
 - New icon set drawn in code: glassy folders and glass cards. The dock uses it for Start, File Explorer, Terminal, Settings, Downloads and the Recycle Bin (empty or full).
 - **Use Island icons in Windows**, with a full undo: applies the set to your folders, desktop items, and the PC's plain folder and drive icons. The PC-wide part needs one admin prompt.
 - Dock: **Keep dock on screen** option, and smaller, sleeker icons.

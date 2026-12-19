@@ -29,13 +29,14 @@ namespace Island
             return img;
         }
 
-        static ImageSource Load(string name, int px)
+        /// flags: 0x4 icon only, 0x8 thumbnail only, 0 thumbnail or icon.
+        public static ImageSource Load(string name, int px, int flags = 0x4)
         {
             IntPtr hbm = IntPtr.Zero;
             try
             {
                 Native.SHCreateItemFromParsingName(name, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out var f);
-                if (f.GetImage(new NativeSize { cx = px, cy = px }, 0x4, out hbm) != 0 || hbm == IntPtr.Zero) return null;
+                if (f.GetImage(new NativeSize { cx = px, cy = px }, flags, out hbm) != 0 || hbm == IntPtr.Zero) return null;
                 Native.GetObject(hbm, Marshal.SizeOf<Native.BITMAP>(), out var bm);
                 int w = bm.bmWidth, h = Math.Abs(bm.bmHeight);
                 var bi = new Native.BITMAPINFOHEADER { biSize = Marshal.SizeOf<Native.BITMAPINFOHEADER>(), biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
@@ -80,8 +81,13 @@ namespace Island
                 var cls = new StringBuilder(256); Native.GetClassName(h, cls, 256);
                 if (skipClasses.Contains(cls.ToString())) return true;
                 Native.GetWindowThreadProcessId(h, out uint pid);
-                if (pid == self) return true;
                 var title = new StringBuilder(len + 1); Native.GetWindowText(h, title, len + 1);
+                if (pid == self)
+                {
+                    // our Files windows sit with File Explorer in the dock
+                    if (title.ToString().EndsWith(" - Files")) result.Add(new AppWindow { Hwnd = h, Path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), Title = title.ToString() });
+                    return true;
+                }
                 string path = ProcessPath(pid);
                 if (path != null && path.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase))
                 {
@@ -532,6 +538,19 @@ namespace Island
         /// Apps whose notifications don't pop up in the island (still listed in the Notifications tab).
         public List<string> MutedApps { get; set; } = new List<string>();
         public bool StartWithWindows { get; set; } = true;
+
+        // Files window
+        public string FilesStyle { get; set; } = "dashboard";   // dashboard | midnight | minimal
+        public string FilesTheme { get; set; } = "system";      // system | light | dark
+        public string FilesView { get; set; } = "icons";        // icons | list | details | gallery
+        public string FilesSort { get; set; } = "name";         // name | modified | size | type
+        public bool FilesSortDesc { get; set; }
+        public bool FilesHidden { get; set; }
+        public bool FilesExtensions { get; set; } = true;
+        public bool FilesDetailsPane { get; set; }
+        public List<string> FilesPins { get; set; } = new List<string>();
+        public bool FilesReplaceExplorer { get; set; } = true;   // the dock's File Explorer and folder links open the Files window
+        public bool FilesOpenFolders { get; set; } = true;       // folders opened anywhere in Windows open in the Files window
 
         public static void ApplyStartup(bool on)
         {

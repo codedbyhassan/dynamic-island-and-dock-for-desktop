@@ -10,6 +10,8 @@ namespace Island
     internal static class WinKey
     {
         public static event Action Tapped;
+        public static Func<bool> WinE;
+        [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 
         delegate IntPtr Proc(int code, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, Proc fn, IntPtr mod, uint thread);
@@ -40,6 +42,13 @@ namespace Island
                 int msg = wParam.ToInt32();
                 bool down = msg == 0x100 || msg == 0x104, up = msg == 0x101 || msg == 0x105;
                 bool isWin = vk == 0x5B || vk == 0x5C;
+                // Win+E opens the Files window instead of File Explorer
+                if (down && winDown && vk == 0x45 && WinE != null && WinE())
+                {
+                    combo = true;
+                    keybd_event(0xE8, 0, 0, UIntPtr.Zero); keybd_event(0xE8, 0, 2, UIntPtr.Zero);   // so letting go of Win doesn't open Start
+                    return (IntPtr)1;
+                }
                 if (isWin && down) { if (!winDown) combo = false; winDown = true; }
                 else if (down && winDown) combo = true;
                 else if (isWin && up)

@@ -5,7 +5,26 @@ A Dynamic Island and a dock for Windows 11. It replaces the Windows taskbar with
 - a **Dynamic Island** at the top of the screen, for music, notifications, battery and system status;
 - a **dock** at the bottom that appears when you need it.
 
+It also has its own **Files** window, a sleeker File Explorer in three styles.
+
 It is a native WPF app written from scratch in C#: no Rainmeter, no skins, no third-party shell.
+
+<p align="center">
+  <img src="docs/screenshots/island-downloads.png" width="420" alt="Island: Downloads tab with a download in progress">
+  <img src="docs/screenshots/island-system.png" width="420" alt="Island: System tab with CPU, RAM, disk and a live network graph">
+</p>
+<p align="center">
+  <img src="docs/screenshots/island-download.png" width="300" alt="Island pill showing a download at 62%">
+  <img src="docs/screenshots/island-mic.png" width="260" alt="Island pill showing the microphone in use">
+</p>
+<p align="center">
+  <img src="docs/screenshots/files-dashboard-light.png" width="860" alt="Files window, Dashboard style, light">
+</p>
+<p align="center">
+  <img src="docs/screenshots/dock.png" width="860" alt="The dock">
+</p>
+
+> Screenshots use sample files and a sample download.
 
 > Windows 10 (version 2004 / build 19041) and newer are supported. Built and tested on Windows 11.
 
@@ -72,6 +91,7 @@ The uninstaller:
 
 - brings back the Windows taskbar;
 - turns Windows notification banners back on for the apps the island had taken over;
+- makes folders open in File Explorer again;
 - removes start-with-Windows, the shortcuts and the app files.
 
 Add `-KeepSettings` to keep `%APPDATA%\IslandDock`.
@@ -86,9 +106,14 @@ Add `-KeepSettings` to keep `%APPDATA%\IslandDock`.
 
 - **Clock pill.** It morphs into Live Activities for:
   - now playing;
+  - **downloads**: name, percentage and a progress line, then a "Saved" check when it finishes (Chrome, Edge, Brave, Firefox and other browsers);
+  - **microphone or camera in use**: which app, and for how long;
+  - **volume**: a short bar whenever the volume changes, from keys, the mixer or any app;
+  - **Wi‑Fi**: when you connect, switch network or drop off;
   - charging;
   - low battery at 20% and 10%;
   - notifications.
+- **Tabs** when the island is expanded: Music, Notifications, **Downloads** (active downloads with size, speed and time left, plus your newest downloads), **System** (CPU, RAM, disk, a live network graph and what's using the mic or camera) and Battery.
 - **Mini player.** Expand the island to get:
   - album art, title and artist, and a seek bar;
   - back 10 s, previous, play/pause, next and forward 10 s;
@@ -116,6 +141,25 @@ Add `-KeepSettings` to keep `%APPDATA%\IslandDock`.
   - brightness;
   - battery.
 
+### Files
+
+A File Explorer replacement that keeps what Explorer does and changes how it looks.
+
+| Dashboard | Midnight | Minimal |
+|---|---|---|
+| <img src="docs/screenshots/files-dashboard-light.png" alt="Dashboard, light"> | <img src="docs/screenshots/files-midnight-light.png" alt="Midnight, light"> | <img src="docs/screenshots/files-minimal-light.png" alt="Minimal, light"> |
+| <img src="docs/screenshots/files-dashboard-dark.png" alt="Dashboard, dark"> | <img src="docs/screenshots/files-midnight-dark.png" alt="Midnight, dark"> | <img src="docs/screenshots/files-minimal-dark.png" alt="Minimal, dark"> |
+
+- **Three styles**, picked from the palette button: **Dashboard** (sidebar, folder cards, recent files and storage), **Midnight** (icon rail, wide address bar) and **Minimal** (Finder-like sidebar).
+- **Light and dark.** Each style follows Windows' light/dark setting as it changes, or you can fix it to light or dark.
+- **Home page**: your folders with item counts, recent files and drive storage. **This PC** lists drives and folders.
+- Views: icons, list, details (sortable columns) and gallery, with real thumbnails.
+- Tabs (Ctrl+T, Ctrl+W, middle-click), back/forward, an editable address bar, and search in the current folder and below.
+- Everything Explorer does with files, using Windows' own operations, so progress, conflict dialogs and **Undo** work as usual: copy, cut, paste, rename (F2), delete or delete permanently, new folder or file, drag and drop (Ctrl copies, Shift moves, Alt makes a shortcut), and Properties.
+- **Windows' own right-click menu**, so items added by other apps (7-Zip, WinRAR, VS Code…) are there.
+- Details pane, hidden files and file name extensions toggles, pin folders to the sidebar, open in Terminal or File Explorer.
+- **Opens instead of File Explorer**: from the dock's File Explorer and Downloads icons, from **Win+E**, and when you open a folder anywhere in Windows. Recycle Bin, Control Panel and Network still open in File Explorer. Right-click the dock → untick **Open folders in Files** to go back; the uninstaller puts it back too.
+
 ### Icons
 
 - The app has its own icon set, drawn in code: glassy folders, each with a tab, paper peeking out and a frosted front, plus rounded glass cards for system items.
@@ -140,6 +184,12 @@ Right-click the dock → **Edit pinned apps (settings.json)** to open `%APPDATA%
 | `MutedApps` | `[]` | Apps whose notifications don't pop up in the island |
 | `StartWithWindows` | `true` | Starts automatically when you sign in |
 | `VlcPort` | `8089` | Port for VLC's local web remote |
+| `FilesReplaceExplorer` | `true` | The dock's File Explorer and Downloads icons and Win+E open the Files window |
+| `FilesOpenFolders` | `true` | Folders opened anywhere in Windows open in the Files window |
+| `FilesStyle` | `"dashboard"` | `dashboard`, `midnight` or `minimal` |
+| `FilesTheme` | `"system"` | `system` (follows Windows), `light` or `dark` |
+| `FilesView` | `"icons"` | `icons`, `list`, `details` or `gallery` |
+| `FilesHidden` / `FilesExtensions` | `false` / `true` | Show hidden files / file name extensions |
 
 ---
 
@@ -158,7 +208,7 @@ Everything stays on your PC. The app makes **no** network requests except:
 - to VLC's web remote on `127.0.0.1`;
 - to fetch images that a notification itself points at.
 
-The app reads Windows' notification database **read-only**.
+The app reads Windows' notification database **read-only**. To show a download's full size it reads a temporary copy of Chrome, Edge or Brave's download list, on your PC only.
 
 ## Contributing
 

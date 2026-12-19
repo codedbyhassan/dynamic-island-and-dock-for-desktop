@@ -38,6 +38,18 @@ namespace Island
                 var st = Settings.Load(); st.WindowsIcons = true; st.Save();
                 return;
             }
+            // a folder opened in Windows: hand it to the running app, or open the Files window on its own
+            if (args.Length > 0 && args[0] == "--files")
+            {
+                string path = args.Length > 1 ? args[1] : null;
+                if (FilesPipe.Send(path)) return;
+                var fapp = new Application { ShutdownMode = ShutdownMode.OnLastWindowClose };
+                fapp.Startup += (s, e) => FilesWindow.Open(path);
+                fapp.Run();
+                return;
+            }
+            // used by uninstall.ps1 and the dock menu: folders open in File Explorer again
+            if (args.Length > 1 && args[0] == "--files-integration") { FilesIntegration.Apply(args[1] == "on"); return; }
             if (args.Length > 1 && args[0] == "--media-test") { MediaTest(args[1]).GetAwaiter().GetResult(); return; }
             if (args.Length > 0 && args[0] == "--notifdb-test")
             {
@@ -124,6 +136,10 @@ namespace Island
             app.SessionEnding += (s, e) => { sessionEnding = true; Cleanup(false); };
             AppDomain.CurrentDomain.ProcessExit += (s, e) => Cleanup(false);
             Settings.ApplyStartup(settings.StartWithWindows);
+            FilesWindow.Settings = settings;
+            FilesPipe.Serve(app.Dispatcher);
+            if (settings.FilesOpenFolders) FilesIntegration.Apply(true);
+            WinKey.WinE = () => { if (!settings.FilesReplaceExplorer) return false; app.Dispatcher.BeginInvoke(new Action(() => FilesWindow.Open("home"))); return true; };
 
             Power.Sample(); stats.Sample();
             island = new IslandWindow(media, stats, settings);
@@ -174,7 +190,19 @@ namespace Island
             await Radios.Load();
             await notes.Init();
             await notes.Poll();
-            if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--expand-test") { await media.Poll(); island.Tick(); island.ExpandForTest(Environment.GetCommandLineArgs().Length > 2 && Environment.GetCommandLineArgs()[2] == "notes"); }
+            if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--expand-test") { await media.Poll(); island.Tick(); island.ExpandForTest(Environment.GetCommandLineArgs().Length > 2 ? Environment.GetCommandLineArgs()[2] : null); }
+            // screenshots for the README: the windows save themselves as PNGs a few seconds after start
+            if (Demo.ShotDir != null)
+            {
+                var shot = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+                shot.Tick += (s, e) =>
+                {
+                    shot.Stop();
+                    Demo.Save(island, "island"); Demo.Save(dock, "dock");
+                    foreach (var w in FilesWindow.All.ToList()) Demo.Save(w, "files");
+                };
+                shot.Start();
+            }
             if (panel.IsVisible) panel.Refresh(true);
         }
 

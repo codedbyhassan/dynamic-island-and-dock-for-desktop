@@ -21,6 +21,8 @@ if (Test-Path $exe) {
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     # put Windows' own folder, drive and desktop icons back (asks for admin only if the PC-wide icons were changed)
     Start-Process $exe -ArgumentList '--windows-icons', 'restore' -Wait
+    # folders open in File Explorer again
+    Start-Process $exe -ArgumentList '--files-integration', 'off' -Wait
 }
 
 # 2. Give apps their Windows notification banners back

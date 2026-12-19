@@ -15,8 +15,8 @@ namespace Island
     /// The black island at the top of the screen: compact live activity, expands on click.
     internal class IslandWindow : Window
     {
-        enum Kind { Clock, Music, Timer, Charging, Alert, Toast, LowBattery, Bar }
-        enum Tab { Music, Notes, System, Battery }
+        enum Kind { Clock, Music, Timer, Charging, Alert, Toast, LowBattery, Bar, Download, Mic, Volume, Wifi, Saved }
+        enum Tab { Music, Notes, Downloads, System, Battery }
 
         readonly Media media; readonly Stats stats; readonly Settings settings;
         readonly Border pill;
@@ -39,7 +39,12 @@ namespace Island
         int timerTotal = 25 * 60, timerLeft = 25 * 60; bool timerRunning;
 
         // live references updated every tick
-        TextBlock cValue, cLabel; Border cArt; readonly List<Rectangle> eqBars = new List<Rectangle>();
+        TextBlock cValue, cLabel; Border cArt, cBar; readonly List<Rectangle> eqBars = new List<Rectangle>();
+
+        // activities: downloads, mic / camera, volume, Wi-Fi, network history
+        readonly DispatcherTimer volTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        double lastVol = -1; bool lastMute; string savedPath, netKey; bool netKnown;
+        readonly List<double> netHist = new List<double>();
         Action refreshBody;
 
         public IslandWindow(Media media, Stats stats, Settings settings)
@@ -94,8 +99,15 @@ namespace Island
 
             SourceInitialized += (s, e) => Native.MakeOverlay(new WindowInteropHelper(this).Handle);
             Power.Sample(); wasOnAc = Power.OnAc;
+
+            Downloads.Finished += path => { savedPath = path; ShowTransient(Kind.Saved, 5, System.IO.Path.GetFileName(path)); Present(); };
+            volTimer.Tick += (s, e) => CheckVolume();
+            volTimer.Start();
         }
 
+        // the demo download (README screenshots) also shows on the network graph
+        static readonly Random demoRnd = new Random(7);
+        double DownBps => Demo.Has("download") ? 3_600_000 + demoRnd.NextDouble() * 1_400_000 : stats.DownBps;
         // ---------- tick ----------
         public void Tick()
         {
@@ -104,6 +116,9 @@ namespace Island
                 timerLeft--;
                 if (timerLeft == 0) { timerRunning = false; ShowTransient(Kind.Alert, 8, "Time's up"); SystemSounds.Asterisk.Play(); }
             }
+            Downloads.Sample(); Sensors.Sample(); CheckNetwork();
+            while (Demo.Has("download") && netHist.Count < 39) netHist.Add(DownBps);
+            netHist.Add(DownBps); if (netHist.Count > 40) netHist.RemoveAt(0);
             if (Power.OnAc && !wasOnAc) ShowTransient(Kind.Charging, 5, "");
             wasOnAc = Power.OnAc;
             // low battery warnings at 20% and 10%, like a phone
@@ -115,16 +130,53 @@ namespace Island
             if (kind == Kind.Toast && (pill.IsMouseOver || typing || pill.ContextMenu?.IsOpen == true) && DateTime.Now > transientUntil.AddSeconds(-1)) transientUntil = DateTime.Now.AddSeconds(1.5);
             if (DateTime.Now >= transientUntil && toasts.Count > 0 && !expanded) { toast = toasts.Dequeue(); ShowTransient(Kind.Toast, toast.Seconds == 0 ? 3600 : toast.Seconds, ""); }
 
+            Present();
+            if (expanded) refreshBody?.Invoke();
+        }
+
+        /// Pick what the compact island shows right now.
+        void Present()
+        {
             Kind want;
             if (DateTime.Now < transientUntil) want = transientKind;
             else if (settings.IslandHidden) want = Kind.Bar;
+            else if (Sensors.InUse.Count > 0) want = Kind.Mic;
+            else if (Downloads.Active.Count > 0) want = Kind.Download;
             else if (media.Playing) want = Kind.Music;
             else if (timerRunning) want = Kind.Timer;
             else want = Kind.Clock;
             if (want != kind) { kind = want; BuildCompact(); }
             UpdateCompact();
             SetEq(media.Playing);
-            if (expanded) refreshBody?.Invoke();
+        }
+
+        /// The volume changed (keys, mixer, any app): show a short volume bar, like a phone.
+        void CheckVolume()
+        {
+            double v; bool m;
+            try { v = Audio.Volume; m = Audio.Muted; } catch { return; }
+            bool first = lastVol < 0;
+            bool changed = Math.Abs(v - lastVol) > 0.004 || m != lastMute;
+            lastVol = v; lastMute = m;
+            if (first || !changed || kind == Kind.Toast || expanded) return;
+            if (kind == Kind.Volume && DateTime.Now < transientUntil) { transientUntil = DateTime.Now.AddSeconds(1.8); UpdateCompact(); return; }
+            ShowTransient(Kind.Volume, 2, ""); transientUntil = DateTime.Now.AddMilliseconds(1800); Present();
+        }
+
+        /// Wi-Fi or cable connected / disconnected.
+        void CheckNetwork()
+        {
+            string key = "", label = "";
+            try
+            {
+                var p = Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile();
+                if (p != null) { key = (p.IsWlanConnectionProfile ? "w:" : "e:") + p.ProfileName; label = p.IsWlanConnectionProfile ? p.ProfileName : "Ethernet"; }
+            }
+            catch { return; }
+            if (!netKnown) { netKnown = true; netKey = key; return; }
+            if (key == netKey) return;
+            netKey = key;
+            ShowTransient(Kind.Wifi, 3, label);
         }
 
         void ShowTransient(Kind k, int seconds, string text) { transientKind = k; alertText = text; transientUntil = DateTime.Now.AddSeconds(seconds); kind = (Kind)(-1); }
@@ -132,7 +184,7 @@ namespace Island
         // ---------- compact ----------
         void BuildCompact()
         {
-            compactHost.Children.Clear(); eqBars.Clear(); cArt = null;
+            compactHost.Children.Clear(); eqBars.Clear(); cArt = null; cBar = null;
             if (kind == Kind.Toast && toast != null) { BuildToast(); return; }
             if (kind == Kind.Bar) { BuildBar(); return; }
             var g = new Grid { Height = 36, Margin = new Thickness(8, 0, 14, 0) };
@@ -170,12 +222,44 @@ namespace Island
                     left.Children.Add(b);
                     cLabel.Margin = new Thickness(10, 0, 0, 0); left.Children.Add(cLabel);
                     cValue.Foreground = UI.Br(UI.Red); w = 250; break;
+                case Kind.Download:
+                    left.Children.Add(UI.Badge(Glyph.Download, UI.Cyan, "#000", 22, 7, 14));
+                    cLabel.Margin = new Thickness(8, 0, 0, 0); cLabel.MaxWidth = 150; left.Children.Add(cLabel);
+                    cValue.Foreground = UI.Br(UI.Cyan); w = 300; break;
+                case Kind.Saved:
+                    left.Children.Add(UI.Badge("M5 12l5 5 9-10", UI.Green, "#000", 22, 7, 14));
+                    cLabel.Margin = new Thickness(8, 0, 0, 0); cLabel.MaxWidth = 170; left.Children.Add(cLabel);
+                    cValue.Foreground = UI.Br(UI.Green); w = 320; break;
+                case Kind.Mic:
+                    bool cam = Sensors.InUse.Any(x => x.Camera);
+                    left.Children.Add(UI.Badge(cam ? Glyph.Camera : Glyph.Mic, cam ? UI.Green : UI.Red, "#000", 22, 7, 14));
+                    cLabel.Margin = new Thickness(8, 0, 0, 0); left.Children.Add(cLabel);
+                    cValue.Foreground = UI.Br(cam ? UI.Green : UI.Red); w = 270; break;
+                case Kind.Volume:
+                    var spk = UI.Icon(lastMute || lastVol < 0.01 ? Glyph.Mute : Glyph.Speaker, UI.White, 18, 2.2); spk.Margin = new Thickness(6, 0, 0, 0);
+                    left.Children.Add(spk);
+                    var track = new Border { Width = 120, Height = 6, CornerRadius = new CornerRadius(3), Background = UI.Br(UI.Track), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                    cBar = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = UI.Br(UI.White), HorizontalAlignment = HorizontalAlignment.Left };
+                    track.Child = cBar; left.Children.Add(track);
+                    w = 250; break;
+                case Kind.Wifi:
+                    bool on = (netKey ?? "").Length > 0;
+                    var wi = on && netKey.StartsWith("e:") ? UI.Icon(Glyph.Ethernet, UI.Blue, 18, 2.2) : NetIcon.Wifi(3, on, on ? UI.Blue : UI.Grey, 18);
+                    wi.Margin = new Thickness(6, 0, 0, 0); left.Children.Add(wi);
+                    cLabel.Margin = new Thickness(10, 0, 0, 0); left.Children.Add(cLabel);
+                    cValue.Foreground = UI.Br(on ? UI.Blue : UI.Grey); w = 290; break;
             }
             g.Children.Add(left);
             FrameworkElement right = kind == Kind.Music ? Eq() : (FrameworkElement)cValue;
             right.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(right, 1); g.Children.Add(right);
             compactHost.Children.Add(g);
+            if (kind == Kind.Download)
+            {
+                // a thin progress line along the bottom of the pill
+                cBar = new Border { Height = 2.5, CornerRadius = new CornerRadius(1.25), Background = UI.Br(UI.Cyan), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(18, 0, 18, 3), Width = 0 };
+                compactHost.Children.Add(cBar);
+            }
             if (!expanded) Animate(w, 36, 18);
         }
 
@@ -196,6 +280,34 @@ namespace Island
                 case Kind.Charging: cLabel.Text = "Charging"; cValue.Text = Power.Percent + "%"; break;
                 case Kind.Alert: cLabel.Text = alertText; cValue.Text = "0:00"; break;
                 case Kind.LowBattery: cLabel.Text = "Low battery"; cValue.Text = Power.Percent + "%"; break;
+                case Kind.Download:
+                {
+                    var ds = Downloads.Active;
+                    if (ds.Count == 0) break;
+                    cLabel.Text = ds.Count > 1 ? ds.Count + " downloads" : ds[0].Name;
+                    long rec = ds.Sum(x => x.Received), tot = ds.All(x => x.Total > 0) ? ds.Sum(x => x.Total) : 0;
+                    cValue.Text = tot > 0 ? (100.0 * rec / tot).ToString("0") + "%" : Stats.Rate(ds.Sum(x => x.Bps));
+                    if (cBar != null) cBar.Width = tot > 0 ? Math.Max(2, (300 - 36) * (double)rec / tot) : 0;
+                    break;
+                }
+                case Kind.Saved: cLabel.Text = alertText; cValue.Text = "Saved"; break;
+                case Kind.Mic:
+                {
+                    var u = Sensors.InUse.OrderBy(x => x.Camera ? 0 : 1).FirstOrDefault();
+                    if (u == null) break;
+                    cLabel.Text = (u.Camera ? "Camera · " : "Mic · ") + u.App;
+                    cValue.Text = Fmt((int)Math.Max(0, (now - u.Since).TotalSeconds));
+                    break;
+                }
+                case Kind.Volume:
+                    if (cBar != null) cBar.Width = lastMute ? 0 : 120 * Math.Max(0, Math.Min(1, lastVol));
+                    cValue.Text = lastMute ? "Muted" : Math.Round(lastVol * 100) + "%";
+                    break;
+                case Kind.Wifi:
+                    bool connected = (netKey ?? "").Length > 0;
+                    cLabel.Text = connected ? alertText : "Disconnected";
+                    cValue.Text = connected ? "Connected" : "";
+                    break;
             }
         }
 
@@ -258,7 +370,11 @@ namespace Island
         public void KeepOnTop() { var h = new WindowInteropHelper(this).Handle; if (h != IntPtr.Zero) Native.RaiseTopmost(h); }
 
         /// Preview switch: open the expanded island straight away.
-        public void ExpandForTest(bool notes = false) { if (!expanded) Expand(); if (notes) { tab = Tab.Notes; ShowTab(); } }
+        public void ExpandForTest(string which = null)
+        {
+            if (!expanded) Expand();
+            if (which != null && Enum.TryParse<Tab>(which, true, out var t)) { tab = t; ShowTab(); }
+        }
 
         /// Queue a notification banner.
         public void ShowToast(Toast t)
@@ -324,7 +440,7 @@ namespace Island
             tabsRow.Children.Clear();
             var defs = new (Tab t, string icon, string color, string tip)[]
             {
-                (Tab.Music, Glyph.Music, UI.Purple, "Now playing"), (Tab.Notes, Glyph.Bell, UI.Red, "Notifications"),
+                (Tab.Music, Glyph.Music, UI.Purple, "Now playing"), (Tab.Notes, Glyph.Bell, UI.Red, "Notifications"), (Tab.Downloads, Glyph.Download, UI.Cyan, "Downloads"),
                 (Tab.System, Glyph.Pulse, UI.Yellow, "System"), (Tab.Battery, Glyph.Bolt, UI.Green, "Battery")
             };
             foreach (var d in defs)
@@ -340,7 +456,8 @@ namespace Island
         {
             tab = kind switch
             {
-                Kind.Music => Tab.Music, Kind.Timer => Tab.Notes, Kind.Alert => Tab.Notes, Kind.Toast => Tab.Notes, Kind.Charging => Tab.Battery,
+                Kind.Music => Tab.Music, Kind.Timer => Tab.Notes, Kind.Alert => Tab.Notes, Kind.Toast => Tab.Notes, Kind.Charging => Tab.Battery, Kind.LowBattery => Tab.Battery,
+                Kind.Download => Tab.Downloads, Kind.Saved => Tab.Downloads, Kind.Wifi => Tab.System, Kind.Mic => Tab.System,
                 _ => media.HasSession ? Tab.Music : Tab.System
             };
             expanded = true;
@@ -368,6 +485,7 @@ namespace Island
             {
                 case Tab.Music: body.Content = MusicView(); break;
                 case Tab.Notes: body.Content = NotesView(); break;
+                case Tab.Downloads: body.Content = DownloadsView(); break;
                 case Tab.System: body.Content = SystemView(); break;
                 case Tab.Battery: body.Content = BatteryView(); break;
             }
@@ -655,14 +773,115 @@ namespace Island
             var down = UI.Text("", 13, UI.Green); var up = UI.Text("", 13, UI.Cyan);
             var net = UI.Col(6, down, up); net.VerticalAlignment = VerticalAlignment.Center;
             var g = new UniformGrid4(Cell(cpu, "CPU"), Cell(ram, "RAM"), Cell(disk, "Disk C:"), net);
+            // network speed over the last 40 seconds
+            var bars = new NetBars(40);
+            var netHead = new DockPanel { Margin = new Thickness(0, 12, 0, 8) };
+            var netNow = UI.Text("", 13, UI.Green); DockPanel.SetDock(netNow, Dock.Right); netHead.Children.Add(netNow);
+            netHead.Children.Add(UI.Text("Network", 13, UI.Grey));
+            var netCard = new Border { CornerRadius = new CornerRadius(18), Background = UI.Br("#121214"), Padding = new Thickness(14, 0, 14, 14), Child = UI.Col(0, netHead, bars), Margin = new Thickness(0, 16, 0, 0) };
+            var sensors = UI.Text("", 12, UI.Red); sensors.Margin = new Thickness(2, 12, 0, 0);
+            var col = new StackPanel(); col.Children.Add(g); col.Children.Add(netCard); col.Children.Add(sensors);
             refreshBody = () =>
             {
+                netNow.Text = "↓ " + Stats.Rate(DownBps);
+                bars.Set(netHist);
+                var u = Sensors.InUse;
+                sensors.Text = string.Join("   ", u.Select(x => (x.Camera ? "● Camera: " : "● Microphone: ") + x.App));
+                var sv = u.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                if (sensors.Visibility != sv) { sensors.Visibility = sv; Relayout(); }
                 cpu.SetFraction(stats.Cpu); cpu.Label.Text = (stats.Cpu * 100).ToString("0") + "%";
                 ram.SetFraction(stats.MemFrac); ram.Label.Text = stats.MemUsedGb.ToString("0.0") + "G";
                 disk.SetFraction(stats.DiskFrac); disk.Label.Text = (stats.DiskFrac * 100).ToString("0") + "%";
-                down.Text = "↓ " + Stats.Rate(stats.DownBps); up.Text = "↑ " + Stats.Rate(stats.UpBps);
+                down.Text = "↓ " + Stats.Rate(DownBps); up.Text = "↑ " + Stats.Rate(stats.UpBps);
             };
-            return g;
+            return col;
+        }
+
+        /// Downloads in progress with their progress bars, then the newest files in Downloads (click to open).
+        FrameworkElement DownloadsView()
+        {
+            var col = new StackPanel();
+            var title = UI.Text("Downloads", 17, UI.White, true);
+            var openFolder = new Border { CornerRadius = new CornerRadius(14), Background = UI.Br("#2C2C2E"), Padding = new Thickness(12, 5, 12, 5), Cursor = System.Windows.Input.Cursors.Hand, Child = UI.Text("Open folder", 12, UI.White, true) };
+            openFolder.MouseLeftButtonUp += (s, e) => { e.Handled = true; Collapse(); FilesWindow.Open(Downloads.Folder); };
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+            DockPanel.SetDock(openFolder, Dock.Right); head.Children.Add(openFolder); head.Children.Add(title);
+            col.Children.Add(head);
+            var active = new StackPanel(); var recent = new StackPanel();
+            col.Children.Add(active); col.Children.Add(recent);
+            var updates = new List<Action>();
+            string shape = null;
+            refreshBody = () =>
+            {
+                var ds = Downloads.Active;
+                string sh = string.Join("|", ds.Select(d => d.Partial)) + "#" + savedPath;
+                if (sh != shape)
+                {
+                    shape = sh; active.Children.Clear(); recent.Children.Clear(); updates.Clear();
+                    foreach (var d in ds)
+                    {
+                        string key = d.Partial;
+                        var name = UI.Text(d.Name, 14, UI.White, true);
+                        var info = UI.Text("", 12, UI.Grey);
+                        var pct = UI.Text("", 20, UI.Cyan, true);
+                        var track = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = UI.Br("#16323D"), Margin = new Thickness(0, 10, 0, 0) };
+                        var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = UI.Br(UI.Cyan), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+                        track.Child = fill;
+                        var badge = UI.Badge(Glyph.Download, "#0E2A36", UI.Cyan, 40, 11, 20); badge.Margin = new Thickness(0, 0, 12, 0);
+                        var top = new DockPanel();
+                        DockPanel.SetDock(badge, Dock.Left); DockPanel.SetDock(pct, Dock.Right);
+                        top.Children.Add(badge); top.Children.Add(pct); top.Children.Add(UI.Col(2, name, info));
+                        active.Children.Add(new Border { CornerRadius = new CornerRadius(18), Background = UI.Br("#121214"), Padding = new Thickness(14), Margin = new Thickness(0, 0, 0, 8), Child = UI.Col(0, top, track) });
+                        updates.Add(() =>
+                        {
+                            var cur = Downloads.Active.FirstOrDefault(x => x.Partial == key);
+                            if (cur == null) return;
+                            name.Text = cur.Name;
+                            info.Text = cur.Total > 0
+                                ? $"{Downloads.Size(cur.Received)} of {Downloads.Size(cur.Total)} · {Stats.Rate(cur.Bps)}" + (cur.Bps > 0 ? " · " + TimeLeft((cur.Total - cur.Received) / cur.Bps) : "")
+                                : $"{Downloads.Size(cur.Received)} · {Stats.Rate(cur.Bps)}";
+                            pct.Text = cur.Total > 0 ? (cur.Fraction * 100).ToString("0") + "%" : "";
+                            fill.Width = cur.Total > 0 ? Math.Max(4, (ExpandedW - 36 - 28) * cur.Fraction) : 0;
+                        });
+                    }
+                    var files = Downloads.Recent(5);
+                    if (files.Count > 0)
+                    {
+                        var lab = UI.Text("Recent", 12, UI.Grey); lab.Margin = new Thickness(2, ds.Count > 0 ? 6 : 0, 0, 4);
+                        recent.Children.Add(lab);
+                    }
+                    foreach (var f in files)
+                    {
+                        string path = f.FullName;
+                        var icon = new Image { Width = 30, Height = 30, Source = FileIcons.Get(path, 48), Margin = new Thickness(0, 0, 12, 0) };
+                        var when = UI.Text(Ago(f.LastWriteTime) + " · " + Downloads.Size(f.Length), 12, UI.Grey);
+                        var show = UI.RoundButton("M3 7h6l2 2h10v10H3z", "#2C2C2E", UI.Grey, 30, () => { Collapse(); FilesWindow.Open(Downloads.Folder, path); }, "Show in folder");
+                        var row = new DockPanel();
+                        DockPanel.SetDock(icon, Dock.Left); DockPanel.SetDock(show, Dock.Right);
+                        row.Children.Add(icon); row.Children.Add(show); row.Children.Add(UI.Col(1, UI.Text(f.Name, 13, UI.White, true), when));
+                        var item = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(10, 7, 8, 7), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand, Child = row };
+                        item.MouseEnter += (s, e) => item.Background = UI.Br("#161618");
+                        item.MouseLeave += (s, e) => item.Background = Brushes.Transparent;
+                        item.MouseLeftButtonUp += (s, e) => { e.Handled = true; Collapse(); ShellOps.Open(path); };
+                        recent.Children.Add(item);
+                    }
+                    if (ds.Count == 0 && files.Count == 0) recent.Children.Add(UI.Text("Nothing downloaded yet.", 13, UI.Grey));
+                    Relayout();
+                }
+                foreach (var u in updates) u();
+            };
+            return col;
+        }
+
+        static string TimeLeft(double sec) { if (sec < 60) return (int)sec + " s left"; if (sec < 3600) return (int)(sec / 60) + " min left"; return $"{(int)(sec / 3600)} h {(int)(sec % 3600 / 60)} min left"; }
+        internal static string Ago(DateTime t)
+        {
+            var d = DateTime.Now - t;
+            if (d.TotalMinutes < 1) return "Just now";
+            if (d.TotalHours < 1) return (int)d.TotalMinutes + " min ago";
+            if (t.Date == DateTime.Today) return "Today, " + UI.Clock(t);
+            if (t.Date == DateTime.Today.AddDays(-1)) return "Yesterday, " + UI.Clock(t);
+            return t.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         FrameworkElement BatteryView()
@@ -704,6 +923,33 @@ namespace Island
         }
 
         static string Fmt(int sec) { if (sec < 0) sec = 0; return sec >= 3600 ? $"{sec / 3600}:{sec % 3600 / 60:00}:{sec % 60:00}" : $"{sec / 60}:{sec % 60:00}"; }
+    }
+
+    /// A row of thin bars (the network graph); the newest few are bright.
+    internal class NetBars : Grid
+    {
+        readonly List<Border> bars = new List<Border>();
+        public NetBars(int n)
+        {
+            Height = 56;
+            for (int i = 0; i < n; i++)
+            {
+                ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var b = new Border { CornerRadius = new CornerRadius(2), Background = UI.Br("#1E4D2B"), VerticalAlignment = VerticalAlignment.Bottom, Height = 3, Margin = new Thickness(1.5, 0, 1.5, 0) };
+                SetColumn(b, i); Children.Add(b); bars.Add(b);
+            }
+        }
+        public void Set(IList<double> values)
+        {
+            double max = Math.Max(64 * 1024, values.Count > 0 ? values.Max() : 1);
+            int off = bars.Count - values.Count;
+            for (int i = 0; i < bars.Count; i++)
+            {
+                double v = i >= off ? values[i - off] : 0;
+                bars[i].Height = Math.Max(3, 56 * v / max);
+                bars[i].Background = UI.Br(i >= bars.Count - 6 ? UI.Green : "#1E4D2B");
+            }
+        }
     }
 
     /// Four equal columns.

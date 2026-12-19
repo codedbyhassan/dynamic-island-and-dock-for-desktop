@@ -172,6 +172,8 @@ namespace Island
         public const string Ethernet = "M4 7h16v10H4zM8 17v3M12 17v3M16 17v3M9 7V4h6v3";
         public const string Bell = "M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0";
         public const string Chevron = "M9 6l6 6-6 6";
+        public const string Mic = "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3";
+        public const string Camera = "M3 7h12v10H3zM15 10l6-3v10l-6-3z";
     }
 
     /// Network status icons drawn like iOS: Wi-Fi arcs that fill with signal strength,
