@@ -59,7 +59,9 @@ namespace Island
         public string Folder { get; set; }   // search results: where it is
         ImageSource icon;
         public ImageSource Icon { get => icon; set { icon = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Icon))); } }
-        public double Opacity => Hidden ? 0.55 : 1;
+        bool cut;
+        public bool Cut { get => cut; set { if (cut == value) return; cut = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Opacity))); } }   // cut to the clipboard: shown faded
+        public double Opacity => Hidden || Cut ? 0.5 : 1;
         public string Ext => IsDir ? "" : System.IO.Path.GetExtension(Path);
         public string TypeName => IsDir ? "File folder" : FileTypes.Name(Ext);
         public string SizeText => IsDir ? "" : Downloads.Size(Size);
@@ -98,7 +100,7 @@ namespace Island
     /// The Files window: a sleeker File Explorer in three styles (Dashboard, Midnight, Minimal), light or dark.
     /// Everything the real one does is here: tabs, back / forward / up, address bar, search, views, sorting,
     /// copy / cut / paste, drag and drop, rename, delete to the Recycle Bin, new items, Windows' own right-click menu and properties.
-    internal class FilesWindow : Window
+    internal partial class FilesWindow : Window
     {
         public static Settings Settings;
         static readonly List<FilesWindow> all = new List<FilesWindow>();
@@ -172,9 +174,11 @@ namespace Island
             PreviewKeyDown += OnKey;
             PreviewMouseDown += (s, e) => { if (e.ChangedButton == MouseButton.XButton1) { GoBack(); e.Handled = true; } else if (e.ChangedButton == MouseButton.XButton2) { GoForward(); e.Handled = true; } };
             Closed += (s, e) => { all.Remove(this); watcher?.Dispose(); loadCts?.Cancel(); Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnPrefs; };
+            ShellOps.Error = (t, m) => { var w = all.LastOrDefault(x => x.IsActive) ?? all.LastOrDefault(); if (w != null) _ = w.Info(t, m, G.Info, Danger); };
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnPrefs;
             Build();
             Navigate(loc, false);
+            RunTest();
         }
 
         void OnPrefs(object s, Microsoft.Win32.UserPreferenceChangedEventArgs e)
@@ -203,8 +207,9 @@ namespace Island
             Background = Br(P.Window);
             Foreground = Br(P.Text);
             FrameworkElement root = StyleName switch { "midnight" => BuildMidnight(), "minimal" => BuildMinimal(), _ => BuildDashboard() };
-            root.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
-            Content = root;
+            var layered = WithLayers(root);
+            layered.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
+            Content = layered;
             if (IsLoaded) ApplyFrame();
         }
 
@@ -432,7 +437,7 @@ namespace Island
             cm.Items.Add(MI("Open in new tab", () => NewTab(p.Loc)));
             cm.Items.Add(MI("Open in new window", () => Open(p.Loc)));
             if (p.Pinned) cm.Items.Add(MI("Unpin from sidebar", () => { Settings.FilesPins.RemoveAll(x => string.Equals(x, p.Loc, StringComparison.OrdinalIgnoreCase)); Settings.Save(); RebuildAll(); }));
-            if (Directory.Exists(p.Loc)) cm.Items.Add(MI("Properties", () => ShellOps.Properties(Hwnd, p.Loc)));
+            if (Directory.Exists(p.Loc)) cm.Items.Add(MI("Properties", () => ShowProperties(new List<string> { p.Loc })));
             b.ContextMenu = cm;
             return b;
         }
@@ -829,6 +834,7 @@ namespace Island
         void Prepare(FileItem i)
         {
             i.Display = i.IsDir || Settings.FilesExtensions ? i.Name : System.IO.Path.GetFileNameWithoutExtension(i.Name);
+            i.Cut = cutPaths.Contains(i.Path);
             int px = Settings.FilesView == "gallery" ? 256 : Settings.FilesView == "icons" ? 96 : 32;
             if (i.IsDir) { i.Icon = IconArt.Get(ArtFor(i.Path), px >= 96 ? 128 : 64); return; }
             i.Icon = FileIcons.Get(i.Path, px >= 96 ? 96 : 32);
@@ -921,7 +927,7 @@ namespace Island
             b.Click += (s, e) => Go(p.Loc);
             b.MouseUp += (s, e) => { if (e.ChangedButton == MouseButton.Middle) NewTab(p.Loc); };
             AttachDrop(b, () => p.Loc);
-            b.ContextMenu = new ContextMenu { Items = { MI("Open in new tab", () => NewTab(p.Loc)), MI("Open in new window", () => Open(p.Loc)), MI("Properties", () => ShellOps.Properties(Hwnd, p.Loc)) } };
+            b.ContextMenu = new ContextMenu { Items = { MI("Open in new tab", () => NewTab(p.Loc)), MI("Open in new window", () => Open(p.Loc)), MI("Properties", () => ShowProperties(new List<string> { p.Loc })) } };
             string loc = p.Loc;
             Task.Run(() => { int n = 0; try { n = new DirectoryInfo(loc).EnumerateFileSystemInfos().Count(x => (x.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0); } catch { } Dispatcher.BeginInvoke(new Action(() => count.Text = n + (n == 1 ? " item" : " items"))); });
             return b;
@@ -943,7 +949,7 @@ namespace Island
             var b = new Button { Style = (Style)Resources["RowBtn"], Content = g, Margin = new Thickness(0, 2, 0, 0) };
             string path = f.FullName, dir = f.DirectoryName;
             b.Click += (s, e) => ShellOps.Open(path);
-            b.ContextMenu = new ContextMenu { Items = { MI("Open", () => ShellOps.Open(path)), MI("Open file location", () => { pendingSelect = path; Navigate(dir, true); }), MI("Properties", () => ShellOps.Properties(Hwnd, path)) } };
+            b.ContextMenu = new ContextMenu { Items = { MI("Open", () => ShellOps.Open(path)), MI("Open file location", () => { pendingSelect = path; Navigate(dir, true); }), MI("Properties", () => ShowProperties(new List<string> { path })) } };
             return b;
         }
 
@@ -978,7 +984,7 @@ namespace Island
                 var b = new Button { Style = (Style)Resources["CardBtn"], Content = row, Margin = new Thickness(6), Padding = new Thickness(14), HorizontalContentAlignment = HorizontalAlignment.Stretch };
                 string root = d.Name; b.Click += (s, e) => Go(root);
                 AttachDrop(b, () => root);
-                b.ContextMenu = new ContextMenu { Items = { MI("Open in new tab", () => NewTab(root)), MI("Properties", () => ShellOps.Properties(Hwnd, root)) } };
+                b.ContextMenu = new ContextMenu { Items = { MI("Open in new tab", () => NewTab(root)), MI("Properties", () => ShowProperties(new List<string> { root })) } };
                 dg.Children.Add(b);
             }
             col.Children.Add(dg);
@@ -1020,14 +1026,12 @@ namespace Island
             list.MouseRightButtonUp += (s, e) => { e.Handled = true; ShowMenu(PointToScreenPx(e.GetPosition(this))); };
             list.PreviewMouseUp += (s, e) => { if (e.ChangedButton == MouseButton.Middle && ItemAt(e) is FileItem it && it.IsDir) NewTab(it.Path); };
             list.SelectionChanged += (s, e) => { Status(); UpdateDetails(); };
-            list.PreviewMouseLeftButtonDown += (s, e) => { dragStart = e.GetPosition(list); dragItem = ItemAt(e); if (dragItem == null && e.OriginalSource is ScrollViewer) { } };
             list.PreviewMouseMove += OnListMouseMove;
-            list.MouseLeftButtonDown += (s, e) => { list.SelectedItems.Clear(); list.Focus(); };
             list.DragOver += OnDragOver; list.Drop += OnDrop; list.DragEnter += OnDragOver;
 
             var host = new DockPanel { Tag = "listing" };
             if (view == "details") { var hdr = DetailsHeader(); DockPanel.SetDock(hdr, Dock.Top); host.Children.Add(hdr); }
-            host.Children.Add(list);
+            host.Children.Add(WrapListing(list));
             list.Loaded += (s, e) => list.Focus();
             return host;
         }
@@ -1107,73 +1111,10 @@ namespace Island
 
         Point PointToScreenPx(Point p) => PointToScreen(p);
 
-        void ShowMenu(Point screen)
-        {
-            var sel = Selected;
-            string folder = Directory.Exists(tab.Loc) ? tab.Loc : KnownFolders.User;
-            ShellOps.OwnVerb = verb =>
-            {
-                if (verb == "rename" && sel.Count == 1) { StartRename(sel[0]); return true; }
-                if ((verb == "open" || verb == "explore" || verb == "opennewwindow") && sel.Count == 1 && sel[0].IsDir) { if (verb == "opennewwindow") Open(sel[0].Path); else Navigate(sel[0].Path, true); return true; }
-                if (verb == "opennewtab" && sel.Count == 1 && sel[0].IsDir) { NewTab(sel[0].Path); return true; }
-                if (verb == "newfolder") { NewFolder(); return true; }
-                if (verb == "refresh") { Load(true); return true; }
-                return false;
-            };
-            if (sel.Count > 0)
-            {
-                var first = System.IO.Path.GetDirectoryName(sel[0].Path.TrimEnd('\\')) ?? folder;
-                var same = sel.Where(s => string.Equals(System.IO.Path.GetDirectoryName(s.Path.TrimEnd('\\')), first, StringComparison.OrdinalIgnoreCase)).Select(s => s.Path).ToList();
-                ShellOps.ContextMenu(this, first, same, screen);
-            }
-            else ShellOps.ContextMenu(this, folder, new List<string>(), screen);
-            ShellOps.OwnVerb = null;
-        }
 
-        // ---------- rename ----------
-        void StartRename(FileItem it)
-        {
-            if (list == null) return;
-            list.ScrollIntoView(it); list.UpdateLayout();
-            var container = list.ItemContainerGenerator.ContainerFromItem(it) as FrameworkElement;
-            var box = new TextBox { Style = (Style)Resources["Field"], Text = it.Name, MinWidth = 220, Height = 32, Padding = new Thickness(8, 0, 8, 0), Background = Br(P.Card), BorderBrush = Br(P.Accent), BorderThickness = new Thickness(1.5) };
-            var pop = new Popup { PlacementTarget = container ?? (UIElement)list, Placement = container != null ? PlacementMode.Bottom : PlacementMode.Center, StaysOpen = false, AllowsTransparency = true, Child = new Border { Padding = new Thickness(2), Child = box } };
-            if (container != null) pop.VerticalOffset = -Math.Min(container.ActualHeight, 40);
-            bool done = false;
-            void Finish(bool apply)
-            {
-                if (done) return; done = true; pop.IsOpen = false;
-                var n = box.Text.Trim();
-                if (apply && n.Length > 0 && n != it.Name)
-                {
-                    if (n.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) { MessageBox.Show(this, "A file name can't contain any of these characters:\n\\ / : * ? \" < > |", "Rename"); return; }
-                    pendingSelect = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(it.Path.TrimEnd('\\')) ?? "", n);
-                    ShellOps.Rename(Hwnd, it.Path, n);
-                    Load(false);
-                }
-                list?.Focus();
-            }
-            box.KeyDown += (s, e) => { if (e.Key == Key.Enter) { Finish(true); e.Handled = true; } else if (e.Key == Key.Escape) { Finish(false); e.Handled = true; } };
-            pop.Closed += (s, e) => Finish(true);
-            pop.IsOpen = true;
-            box.Focus();
-            int dot = it.IsDir ? -1 : it.Name.LastIndexOf('.');
-            box.Select(0, dot > 0 ? dot : it.Name.Length);
-        }
 
         // ---------- drag and drop ----------
         Point dragStart; FileItem dragItem;
-        void OnListMouseMove(object s, MouseEventArgs e)
-        {
-            if (e.LeftButton != MouseButtonState.Pressed || dragItem == null) return;
-            var p = e.GetPosition(list);
-            if (Math.Abs(p.X - dragStart.X) < 6 && Math.Abs(p.Y - dragStart.Y) < 6) return;
-            if (!list.SelectedItems.Contains(dragItem)) return;
-            var paths = Selected.Select(i => i.Path).ToArray();
-            dragItem = null;
-            var data = new DataObject(DataFormats.FileDrop, paths);
-            try { DragDrop.DoDragDrop(list, data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link); } catch { }
-        }
 
         void AttachDrop(UIElement el, Func<string> target)
         {
@@ -1197,6 +1138,7 @@ namespace Island
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (files == null || files.Length == 0) return DragDropEffects.None;
             if (files.Any(f => string.Equals(f.TrimEnd('\\'), target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) return DragDropEffects.None;
+            if ((e.KeyStates & DragDropKeyStates.ControlKey) == 0 && files.All(f => SameDir(f, target))) return DragDropEffects.None;   // already here
             if ((e.KeyStates & DragDropKeyStates.ControlKey) != 0) return DragDropEffects.Copy;
             if ((e.KeyStates & DragDropKeyStates.ShiftKey) != 0) return DragDropEffects.Move;
             if ((e.KeyStates & DragDropKeyStates.AltKey) != 0) return DragDropEffects.Link;
@@ -1204,18 +1146,6 @@ namespace Island
             return sameDrive ? DragDropEffects.Move : DragDropEffects.Copy;
         }
 
-        void OnDragOver(object s, DragEventArgs e) { var t = DropTarget(e); e.Effects = t == null ? DragDropEffects.None : Effect(e, t); e.Handled = true; }
-        void OnDrop(object s, DragEventArgs e) { var t = DropTarget(e); if (t != null) DoDrop(e, t); e.Handled = true; }
-
-        void DoDrop(DragEventArgs e, string target)
-        {
-            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-            if (files == null) return;
-            var eff = Effect(e, target);
-            if (eff == DragDropEffects.Move) ShellOps.Move(Hwnd, files, target);
-            else if (eff == DragDropEffects.Copy) ShellOps.Copy(Hwnd, files, target);
-            else if (eff == DragDropEffects.Link) foreach (var f in files) MakeShortcut(f, target);
-        }
 
         static void MakeShortcut(string file, string folder)
         {
@@ -1254,14 +1184,12 @@ namespace Island
             reloadTimer.Stop(); LoadThenRename();
         }
 
-        void CopySel(bool cut) { var s = Selected; if (s.Count > 0) ShellOps.SetClipboard(s.Select(i => i.Path), cut); }
-        void Paste() { if (Here != null) ShellOps.Paste(Hwnd, Here); }
-        void DeleteSel(bool permanent) { var s = Selected; if (s.Count > 0) ShellOps.Delete(Hwnd, s.Select(i => i.Path), permanent); }
 
         void SetView(string v) { Settings.FilesView = v; Settings.Save(); Build(); Load(true); }
 
         void OnKey(object sender, KeyEventArgs e)
         {
+            if (DialogOpen) return;   // the dialog handles its own keys
             var mod = Keyboard.Modifiers;
             bool inText = Keyboard.FocusedElement is TextBox;
             Key k = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -1269,7 +1197,7 @@ namespace Island
             if (mod == ModifierKeys.Alt && k == Key.Left) { H(GoBack); return; }
             if (mod == ModifierKeys.Alt && k == Key.Right) { H(GoForward); return; }
             if (mod == ModifierKeys.Alt && k == Key.Up) { H(GoUp); return; }
-            if (mod == ModifierKeys.Alt && k == Key.Enter) { H(() => { var s = Selected; ShellOps.Properties(Hwnd, s.Count > 0 ? s[0].Path : Here ?? KnownFolders.User); }); return; }
+            if (mod == ModifierKeys.Alt && k == Key.Enter) { H(() => { var s = Selected; ShowProperties(s.Count > 0 ? s.Select(i => i.Path).ToList() : new List<string> { Here ?? KnownFolders.User }); }); return; }
             if (k == Key.F5) { H(() => Load(true)); return; }
             if (mod == ModifierKeys.Control && (k == Key.E || k == Key.F)) { H(() => { searchBox?.Focus(); searchBox?.SelectAll(); }); return; }
             if (mod == ModifierKeys.Control && k == Key.L || k == Key.F4 && mod == ModifierKeys.None) { H(() => { if (crumbs is DockPanel dp) EditAddress(dp); }); return; }
@@ -1282,19 +1210,24 @@ namespace Island
             if (k == Key.Back && mod == ModifierKeys.None) { H(GoBack); return; }
             if (list == null) return;
             if (k == Key.Enter && mod == ModifierKeys.None) { var s = Selected; if (s.Count == 1) H(() => OpenItem(s[0], false)); else if (s.Count > 1) H(() => { foreach (var i in s.Where(i => !i.IsDir).Take(15)) ShellOps.Open(i.Path); }); return; }
-            if (k == Key.F2) { var s = Selected; if (s.Count == 1) H(() => StartRename(s[0])); return; }
+            if (k == Key.F2) { var s = Selected; if (s.Count >= 1) H(() => StartRename(s[0])); return; }
+            if (k == Key.Escape && mod == ModifierKeys.None && list.SelectedItems.Count > 0) { H(() => list.SelectedItems.Clear()); return; }
+            if (mod == (ModifierKeys.Control | ModifierKeys.Shift) && k == Key.C) { H(CopyPaths); return; }
+            if (mod == ModifierKeys.Control && k == Key.D) { H(() => DeleteSel(false)); return; }
+            if (mod == ModifierKeys.Control && k == Key.I) { H(InvertSelection); return; }
             if (k == Key.Delete) { H(() => DeleteSel(mod.HasFlag(ModifierKeys.Shift))); return; }
             if (mod == ModifierKeys.Control && k == Key.C) { H(() => CopySel(false)); return; }
             if (mod == ModifierKeys.Control && k == Key.X) { H(() => CopySel(true)); return; }
             if (mod == ModifierKeys.Control && k == Key.V) { H(Paste); return; }
             if (mod == ModifierKeys.Control && k == Key.A) { H(() => list.SelectAll()); return; }
-            if (mod == ModifierKeys.Control && k == Key.Z) { H(() => SendUndo()); return; }
+            if (mod == ModifierKeys.Control && k == Key.Z) { H(UndoLast); return; }
             if (k == Key.Apps || mod == ModifierKeys.Shift && k == Key.F10)
             {
                 H(() =>
                 {
                     var c = list.SelectedItem != null ? list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem) as FrameworkElement : null;
-                    ShowMenu(c != null ? c.PointToScreen(new Point(20, c.ActualHeight / 2)) : list.PointToScreen(new Point(40, 40)));
+                    if (mod == ModifierKeys.Shift) NativeMenu(c != null ? c.PointToScreen(new Point(20, c.ActualHeight / 2)) : list.PointToScreen(new Point(40, 40)));
+                    else ShowMenu(default, (UIElement)c ?? list);
                 });
             }
         }
@@ -1322,7 +1255,7 @@ namespace Island
             m.Items.Add(new Separator());
             m.Items.Add(MI("Text document", () => NewFile("New Text Document", ".txt")));
             m.Items.Add(MI("Word document", () => NewFile("New Document", ".docx")));
-            m.Items.Add(MI("More…", () => ShowMenu(MousePx())));
+            m.Items.Add(MI("More…", () => NativeMenu(MousePx())));
             OpenMenu(m);
         }
 
@@ -1398,7 +1331,7 @@ namespace Island
                 var here = Here;
                 m.Items.Add(MI("Open in Terminal", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("wt.exe", $"-d \"{here}\"") { UseShellExecute = true }); } catch { ShellOps.Open("cmd.exe"); } }));
                 m.Items.Add(MI("Open in File Explorer", () => ShellOps.OpenInExplorer(here)));
-                m.Items.Add(MI("Properties", () => ShellOps.Properties(Hwnd, here), "Alt+Enter"));
+                m.Items.Add(MI("Properties", () => ShowProperties(new List<string> { here }), "Alt+Enter"));
             }
             var ap = new MenuItem { Header = "Appearance" };
             foreach (var (s, l) in new[] { ("dashboard", "Dashboard"), ("midnight", "Midnight"), ("minimal", "Minimal") })
@@ -1462,7 +1395,7 @@ namespace Island
                 Prop("Modified", it.ModifiedText);
                 Prop("Created", it.Created.ToString("MMM d, yyyy  h:mm tt", System.Globalization.CultureInfo.InvariantCulture));
                 Prop("Location", System.IO.Path.GetDirectoryName(it.Path));
-                var btns = Row(8, AccentBtn("Open", () => OpenItem(it, false)), PillBtn("Properties", () => ShellOps.Properties(Hwnd, it.Path)));
+                var btns = Row(8, AccentBtn("Open", () => OpenItem(it, false)), PillBtn("Properties", () => ShowProperties(s.Select(x => x.Path).ToList())));
                 btns.Margin = new Thickness(0, 18, 0, 0); col.Children.Add(btns);
             }
             else Prop2(col, "Total size", Downloads.Size(s.Where(i => !i.IsDir).Sum(i => i.Size)));
@@ -1532,6 +1465,12 @@ namespace Island
 <Style x:Key='AccentBtn' TargetType='Button'><Setter Property='Cursor' Value='Hand'/><Setter Property='Focusable' Value='False'/><Setter Property='Height' Value='34'/>
 <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='b' Background='$Accent' CornerRadius='$R' Padding='14,0,14,0'><ContentPresenter VerticalAlignment='Center'/></Border>
 <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.88'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.75'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='DangerBtn' TargetType='Button'><Setter Property='Cursor' Value='Hand'/><Setter Property='Focusable' Value='False'/><Setter Property='Height' Value='34'/>
+<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='b' Background='#E5484D' CornerRadius='$R' Padding='14,0,14,0'><ContentPresenter VerticalAlignment='Center' HorizontalAlignment='Center'/></Border>
+<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.88'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.75'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style TargetType='CheckBox'><Setter Property='Cursor' Value='Hand'/><Setter Property='Foreground' Value='$Text'/><Setter Property='Focusable' Value='False'/>
+<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'><StackPanel Orientation='Horizontal' Background='Transparent'><Border x:Name='box' Width='18' Height='18' CornerRadius='5' BorderBrush='$Sub' BorderThickness='1.5' Background='Transparent' VerticalAlignment='Center'><Path x:Name='tick' Data='M5 12l5 5 9-10' Stroke='White' StrokeThickness='2.4' Stretch='Uniform' Margin='3' Visibility='Collapsed'/></Border><ContentPresenter Margin='8,0,0,0' VerticalAlignment='Center'/></StackPanel>
+<ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='box' Property='Background' Value='$Accent'/><Setter TargetName='box' Property='BorderBrush' Value='$Accent'/><Setter TargetName='tick' Property='Visibility' Value='Visible'/></Trigger><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='box' Property='BorderBrush' Value='$Accent'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='CardBtn' TargetType='Button'><Setter Property='Background' Value='$CardAlt'/><Setter Property='Cursor' Value='Hand'/><Setter Property='Focusable' Value='False'/><Setter Property='HorizontalContentAlignment' Value='Center'/>
 <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='b' Background='{TemplateBinding Background}' BorderBrush='$Line' BorderThickness='1' CornerRadius='16' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}'/></Border>
 <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='$Hover'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.8'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
@@ -1551,22 +1490,23 @@ namespace Island
 <ControlTemplate.Triggers><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='$Accent'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Item' TargetType='ListBoxItem'><Setter Property='Padding' Value='0'/><Setter Property='Margin' Value='0,1,0,1'/><Setter Property='HorizontalContentAlignment' Value='Stretch'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/>
 <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ListBoxItem'><Border x:Name='b' Background='Transparent' BorderBrush='Transparent' BorderThickness='1' CornerRadius='$R'><ContentPresenter/></Border>
-<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='$Hover'/></Trigger><Trigger Property='IsSelected' Value='True'><Setter TargetName='b' Property='Background' Value='$Sel'/><Setter TargetName='b' Property='BorderBrush' Value='$SelLine'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='$Hover'/></Trigger><Trigger Property='IsSelected' Value='True'><Setter TargetName='b' Property='Background' Value='$Sel'/><Setter TargetName='b' Property='BorderBrush' Value='$SelLine'/></Trigger><Trigger Property='Tag' Value='drop'><Setter TargetName='b' Property='Background' Value='$Sel'/><Setter TargetName='b' Property='BorderBrush' Value='$Accent'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType='ToolTip'><Setter Property='Background' Value='$Menu'/><Setter Property='Foreground' Value='$Text'/><Setter Property='BorderBrush' Value='$Line'/><Setter Property='FontSize' Value='12'/><Setter Property='Padding' Value='9,5,9,5'/>
 <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ToolTip'><Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'><ContentPresenter/></Border></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType='ContextMenu'><Setter Property='Foreground' Value='$Text'/><Setter Property='FontSize' Value='13'/><Setter Property='HasDropShadow' Value='False'/>
-<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ContextMenu'><Border Background='$Menu' BorderBrush='$Line' BorderThickness='1' CornerRadius='10' Padding='4' Margin='0,0,12,12' MinWidth='200'><Border.Effect><DropShadowEffect BlurRadius='18' ShadowDepth='4' Opacity='$Shadow'/></Border.Effect><ItemsPresenter KeyboardNavigation.DirectionalNavigation='Cycle'/></Border></ControlTemplate></Setter.Value></Setter></Style>
+<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ContextMenu'><Border Background='$Menu' BorderBrush='$Line' BorderThickness='1' CornerRadius='12' Padding='5' Margin='0,0,14,14' MinWidth='230' Opacity='0'><Border.RenderTransform><TranslateTransform Y='-5'/></Border.RenderTransform><Border.Effect><DropShadowEffect BlurRadius='24' ShadowDepth='5' Direction='270' Opacity='$Shadow'/></Border.Effect>
+<Border.Triggers><EventTrigger RoutedEvent='FrameworkElement.Loaded'><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetProperty='Opacity' To='1' Duration='0:0:0.12'/><DoubleAnimation Storyboard.TargetProperty='(UIElement.RenderTransform).(TranslateTransform.Y)' To='0' Duration='0:0:0.16'><DoubleAnimation.EasingFunction><CubicEase EasingMode='EaseOut'/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></EventTrigger></Border.Triggers><ItemsPresenter KeyboardNavigation.DirectionalNavigation='Cycle'/></Border></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='{x:Static MenuItem.SeparatorStyleKey}' TargetType='Separator'><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Separator'><Border Height='1' Background='$Line' Margin='8,4,8,4'/></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType='MenuItem'><Setter Property='Foreground' Value='$Text'/>
 <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='MenuItem'><Grid>
-<Border x:Name='b' Background='Transparent' CornerRadius='6' Padding='8,7,10,7'><Grid><Grid.ColumnDefinitions><ColumnDefinition Width='24'/><ColumnDefinition Width='*'/><ColumnDefinition Width='Auto'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>
-<Path x:Name='chk' Data='M5 12l5 5 9-10' Stroke='$Accent' StrokeThickness='2' Width='14' Height='14' Stretch='Uniform' Visibility='Collapsed' VerticalAlignment='Center'/>
+<Border x:Name='b' Background='Transparent' CornerRadius='7' Padding='8,7,10,7'><Grid><Grid.ColumnDefinitions><ColumnDefinition Width='28'/><ColumnDefinition Width='*'/><ColumnDefinition Width='Auto'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>
+<ContentPresenter x:Name='ico' ContentSource='Icon' Width='16' Height='16' HorizontalAlignment='Left' VerticalAlignment='Center'/><Path x:Name='chk' Data='M5 12l5 5 9-10' Stroke='$Accent' StrokeThickness='2' Width='14' Height='14' Stretch='Uniform' Visibility='Collapsed' VerticalAlignment='Center'/>
 <ContentPresenter Grid.Column='1' ContentSource='Header' RecognizesAccessKey='True' VerticalAlignment='Center'/>
 <TextBlock Grid.Column='2' Text='{TemplateBinding InputGestureText}' Foreground='$Sub' FontSize='11.5' Margin='24,0,0,0' VerticalAlignment='Center'/>
 <Path x:Name='arr' Grid.Column='3' Data='M9 6l6 6-6 6' Stroke='$Sub' StrokeThickness='2' Width='10' Height='10' Stretch='Uniform' Margin='12,0,0,0' Visibility='Collapsed' VerticalAlignment='Center'/></Grid></Border>
 <Popup x:Name='PART_Popup' Placement='Right' HorizontalOffset='-2' VerticalOffset='-5' IsOpen='{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}' AllowsTransparency='True' Focusable='False' PopupAnimation='Fade'>
 <Border Background='$Menu' BorderBrush='$Line' BorderThickness='1' CornerRadius='10' Padding='4' Margin='0,0,12,12' MinWidth='180'><Border.Effect><DropShadowEffect BlurRadius='18' ShadowDepth='4' Opacity='$Shadow'/></Border.Effect><ItemsPresenter KeyboardNavigation.DirectionalNavigation='Cycle'/></Border></Popup></Grid>
-<ControlTemplate.Triggers><Trigger Property='IsHighlighted' Value='True'><Setter TargetName='b' Property='Background' Value='$Hover'/></Trigger><Trigger Property='IsChecked' Value='True'><Setter TargetName='chk' Property='Visibility' Value='Visible'/></Trigger>
+<ControlTemplate.Triggers><Trigger Property='IsHighlighted' Value='True'><Setter TargetName='b' Property='Background' Value='$Hover'/></Trigger><Trigger Property='IsChecked' Value='True'><Setter TargetName='chk' Property='Visibility' Value='Visible'/><Setter TargetName='ico' Property='Visibility' Value='Collapsed'/></Trigger>
 <Trigger Property='Role' Value='SubmenuHeader'><Setter TargetName='arr' Property='Visibility' Value='Visible'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Foreground' Value='$Sub'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType='ScrollBar'><Setter Property='Width' Value='10'/><Setter Property='MinWidth' Value='10'/><Setter Property='Background' Value='Transparent'/>
 <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'><Track x:Name='PART_Track' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'><Border x:Name='t' Background='$Thumb' CornerRadius='3' Margin='2,2,2,2' Width='6' HorizontalAlignment='Center'/>
@@ -1589,6 +1529,11 @@ namespace Island
             public const string Home = "M3 11l9-7 9 7v9H3zM10 20v-5h4v5", Desktop = "M3 5h18v12H3zM3 14h18M9 21h6", Download = "M12 7v8m-4-4 4 4 4-4M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0";
             public const string Doc = "M7 3h7l5 5v13H7zM14 3v5h5", Picture = "M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M15 9h.01", Music = "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0";
             public const string Film = "M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4", Folder = "M3 6h6l2 2h10v11H3z", Pc = "M3 4h18v12H3zM8 20h8M12 16v4";
+            public const string Info = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01", Check = "M5 12l5 5 9-10", Copy = "M9 9h11v11H9zM5 15H4V4h11v1", Cut = "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12";
+            public const string Rename = "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4", Link = "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", Open = "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6";
+            public const string Tab = "M3 6h7l2 3h9v10H3z", Window = "M3 5h18v14H3zM3 9h18", Apps = "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6", Duplicate = "M8 8h12v12H8zM4 16V4h12M14 11v6M11 14h6";
+            public const string MoveTo = "M3 6h6l2 2h10v11H3zM10 13h7M14 10l3 3-3 3", Zip = "M6 3h9l4 4v14H6zM11 3v2M11 7v2M11 11v2M10 15h2v3h-2z", Unzip = "M3 6h6l2 2h10v11H3zM12 11v6M9 14l3 3 3-3", Pin = "M15 3l6 6-4 1-4 4 1 5-2 2-4-4-5 5M9 15l-4-4 2-2 5 1 4-4 1-4";
+            public const string Paste = "M9 4h6v3H9zM7 5H5v16h14V5h-2", Undo = "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3", Select = "M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4M9 12l2 2 4-4", Terminal = "M4 5h16v14H4zM8 10l3 2-3 2M13 15h3";
             public const string Drive = "M3 13h18v6H3zM5 13l3-8h8l3 8M7 16h.01", Net = "M12 20a8 8 0 0 0 0-16M12 20a8 8 0 0 1 0-16M4 12h16M12 4c3 3 3 13 0 16", Bin = "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3";
         }
     }

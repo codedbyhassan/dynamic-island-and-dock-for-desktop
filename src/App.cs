@@ -42,7 +42,7 @@ namespace Island
             if (args.Length > 0 && args[0] == "--files")
             {
                 string path = args.Length > 1 ? args[1] : null;
-                if (FilesPipe.Send(path)) return;
+                if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ISLAND_FILES_TEST")) && FilesPipe.Send(path)) return;   // tests run their own window
                 var fapp = new Application { ShutdownMode = ShutdownMode.OnLastWindowClose };
                 fapp.Startup += (s, e) => FilesWindow.Open(path);
                 fapp.Run();

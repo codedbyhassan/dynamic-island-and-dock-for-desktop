@@ -17,10 +17,13 @@ namespace Island
     /// the real right-click menu (Open with, Send to, 7-Zip, …), properties and the clipboard.
     internal static class ShellOps
     {
+        /// Shows an error in the caller's own style (the Files window sets this) instead of a Windows message box.
+        public static Action<string, string> Error;
+
         public static void Open(string path, string verb = null)
         {
             try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = verb ?? "" }); }
-            catch (Exception ex) { if (!(ex is System.ComponentModel.Win32Exception w && w.NativeErrorCode == 1223)) MessageBox.Show(ex.Message, "Can't open"); }
+            catch (Exception ex) { if (!(ex is System.ComponentModel.Win32Exception w && w.NativeErrorCode == 1223)) { if (Error != null) Error("Can't open this", ex.Message); else MessageBox.Show(ex.Message, "Can't open"); } }
         }
 
         /// Open a folder in the real File Explorer.
@@ -43,7 +46,7 @@ namespace Island
         }
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
         const uint FO_MOVE = 1, FO_COPY = 2, FO_DELETE = 3, FO_RENAME = 4;
-        const ushort FOF_RENAMEONCOLLISION = 0x8, FOF_ALLOWUNDO = 0x40, FOF_NOCONFIRMMKDIR = 0x200, FOF_WANTNUKEWARNING = 0x4000;
+        const ushort FOF_SILENT = 0x4, FOF_NOCONFIRMATION = 0x10, FOF_NOERRORUI = 0x400, FOF_RENAMEONCOLLISION = 0x8, FOF_ALLOWUNDO = 0x40, FOF_NOCONFIRMMKDIR = 0x200, FOF_WANTNUKEWARNING = 0x4000;
 
         static string Multi(IEnumerable<string> paths) => string.Join("\0", paths) + "\0\0";
 
@@ -53,21 +56,23 @@ namespace Island
             return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted;
         }
 
-        public static bool Copy(IntPtr hwnd, IEnumerable<string> from, string toFolder)
+        /// quiet: no Windows dialogs at all (the caller already asked about clashes); keepBoth: rename on a clash.
+        public static bool Copy(IntPtr hwnd, IEnumerable<string> from, string toFolder, bool quiet = false, bool keepBoth = false)
         {
             var list = from.ToList();
             // pasting into the same folder makes "name - Copy", like Explorer
             bool same = list.All(f => string.Equals(Path.GetDirectoryName(f.TrimEnd('\\')), toFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
-            return Run(hwnd, FO_COPY, list, toFolder, (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | (same ? FOF_RENAMEONCOLLISION : 0)));
+            return Run(hwnd, FO_COPY, list, toFolder, (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | (same || keepBoth ? FOF_RENAMEONCOLLISION : 0) | (quiet ? Quiet : 0)));
         }
-        public static bool Move(IntPtr hwnd, IEnumerable<string> from, string toFolder)
+        public static bool Move(IntPtr hwnd, IEnumerable<string> from, string toFolder, bool quiet = false)
         {
             var list = from.Where(f => !string.Equals(Path.GetDirectoryName(f.TrimEnd('\\')), toFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)).ToList();
-            return list.Count == 0 || Run(hwnd, FO_MOVE, list, toFolder, (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR));
+            return list.Count == 0 || Run(hwnd, FO_MOVE, list, toFolder, (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | (quiet ? Quiet : 0)));
         }
         /// To the Recycle Bin, or gone for good with permanent = true (Windows asks first either way when it should).
-        public static bool Delete(IntPtr hwnd, IEnumerable<string> paths, bool permanent)
-            => Run(hwnd, FO_DELETE, paths, null, (ushort)(permanent ? 0 : FOF_ALLOWUNDO | FOF_WANTNUKEWARNING));
+        public static bool Delete(IntPtr hwnd, IEnumerable<string> paths, bool permanent, bool quiet = false)
+            => Run(hwnd, FO_DELETE, paths, null, (ushort)((permanent ? 0 : FOF_ALLOWUNDO | FOF_WANTNUKEWARNING) | (quiet ? FOF_SILENT | FOF_NOCONFIRMATION : 0)));
+        const ushort Quiet = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
         public static bool Rename(IntPtr hwnd, string path, string newName)
         {
             var to = Path.Combine(Path.GetDirectoryName(path.TrimEnd('\\')) ?? "", newName);

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Files**: drag across empty space to box-select, and drag several selected items at once (with a preview that shows how many). Hovering a folder while dragging opens it; the folder under the pointer lights up.
+- **Files**: a new right-click menu in the window's own style, with quick Cut / Copy / Rename / Copy path / Delete buttons, Duplicate, Move to, Copy to, Compress to ZIP, Extract here, Create shortcut, Pin, Open with and Delete permanently. Windows' full menu is still there under "Show more options" (or Shift+right-click).
+- **Files**: a redesigned rename card that checks the name as you type (invalid characters, names already taken, reserved names), asks before changing a file's type, and Tab moves on to the next item. Renaming several items at once numbers them or finds and replaces.
+- **Files**: its own dialogs instead of Windows' boxes: name clashes (Replace, Keep both, Skip), permanent delete, errors, and a new Properties sheet with live folder size and Read-only / Hidden switches. Copies, moves and deletes run in the background with a progress card, and toasts offer **Undo** (Ctrl+Z undoes renames, moves, copies, deletes and more). Cut items show faded. New shortcuts: Ctrl+Shift+C copy path, Ctrl+I invert selection, Esc clears the selection.
 - No more doubled pop-ups: while the app runs, the **volume, mute and media keys**, **Win+A** (Control Centre) and **Win+N** (notifications) go to the island, so Windows' own flyouts don't appear next to it. Windows' notification banners are turned off for every app up front (given back on uninstall). One menu tick turns this off.
 - Much lower idle CPU: nothing makes the app redraw continuously any more, and the slow once-a-second checks (network adapters, notifications, volume) were cut down.
 - Fixed: the Downloads folder opened empty and the island's Downloads tab found nothing (the Downloads folder's path was read wrongly).
