@@ -138,6 +138,14 @@ namespace Island
         };
 
         /// The newest files in Downloads.
+        /// Only files that arrived after "since" (the island's Clear button).
+        public static List<FileInfo> Recent(int n, DateTime since)
+        {
+            // a download's arrival is when the file was created here (some browsers keep the server's modified date)
+            static DateTime Arrived(FileInfo f) => f.CreationTime > f.LastWriteTime ? f.CreationTime : f.LastWriteTime;
+            return Recent(200).Where(f => Arrived(f) > since).OrderByDescending(Arrived).Take(n).ToList();
+        }
+
         public static List<FileInfo> Recent(int n)
         {
             try

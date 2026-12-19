@@ -804,13 +804,23 @@ namespace Island
             var title = UI.Text("Downloads", 17, UI.White, true);
             var openFolder = new Border { CornerRadius = new CornerRadius(14), Background = UI.Br("#2C2C2E"), Padding = new Thickness(12, 5, 12, 5), Cursor = System.Windows.Input.Cursors.Hand, Child = UI.Text("Open folder", 12, UI.White, true) };
             openFolder.MouseLeftButtonUp += (s, e) => { e.Handled = true; Collapse(); FilesWindow.Open(Downloads.Folder); };
+            // Clear: empties the island's list (files stay where they are); new downloads show again
+            var clear = new Border { CornerRadius = new CornerRadius(14), Background = UI.Br("#2C2C2E"), Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 8, 0), Cursor = System.Windows.Input.Cursors.Hand, Child = UI.Text("Clear", 12, UI.White, true), ToolTip = UI.Tip("Clear this list (your files aren't deleted)") };
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-            DockPanel.SetDock(openFolder, Dock.Right); head.Children.Add(openFolder); head.Children.Add(title);
+            DockPanel.SetDock(openFolder, Dock.Right); DockPanel.SetDock(clear, Dock.Right);
+            head.Children.Add(openFolder); head.Children.Add(clear); head.Children.Add(title);
             col.Children.Add(head);
             var active = new StackPanel(); var recent = new StackPanel();
             col.Children.Add(active); col.Children.Add(recent);
             var updates = new List<Action>();
             string shape = null;
+            clear.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                settings.DownloadsClearedAt = DateTime.Now; settings.Save();
+                if (kind == Kind.Saved) transientUntil = DateTime.Now;
+                shape = null; refreshBody?.Invoke();
+            };
             refreshBody = () =>
             {
                 var ds = Downloads.Active;
@@ -844,7 +854,9 @@ namespace Island
                             fill.Width = cur.Total > 0 ? Math.Max(4, (ExpandedW - 36 - 28) * cur.Fraction) : 0;
                         });
                     }
-                    var files = Downloads.Recent(5);
+                    var cleared = settings.DownloadsClearedAt;
+                    var files = Downloads.Recent(5, cleared);
+                    clear.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
                     if (files.Count > 0)
                     {
                         var lab = UI.Text("Recent", 12, UI.Grey); lab.Margin = new Thickness(2, ds.Count > 0 ? 6 : 0, 0, 4);
@@ -865,7 +877,7 @@ namespace Island
                         item.MouseLeftButtonUp += (s, e) => { e.Handled = true; Collapse(); ShellOps.Open(path); };
                         recent.Children.Add(item);
                     }
-                    if (ds.Count == 0 && files.Count == 0) recent.Children.Add(UI.Text("Nothing downloaded yet.", 13, UI.Grey));
+                    if (ds.Count == 0 && files.Count == 0) recent.Children.Add(UI.Text(cleared > DateTime.MinValue ? "All clear. New downloads will show up here." : "Nothing downloaded yet.", 13, UI.Grey));
                     Relayout();
                 }
                 foreach (var u in updates) u();
