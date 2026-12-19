@@ -147,7 +147,54 @@ namespace Island
                 SetHidden(true, instant: true);
                 WinKey.Start();
                 edge.Start();
+                // apps asking for attention (the taskbar would flash them orange): listen to the shell's window messages
+                shellMsg = RegisterWindowMessage("SHELLHOOK");
+                if (RegisterShellHookWindow(hwnd)) HwndSource.FromHwnd(hwnd)?.AddHook(ShellHook);
             };
+        }
+
+        // ---------- attention ----------
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessage(string s);
+        [DllImport("user32.dll")] static extern bool RegisterShellHookWindow(IntPtr h);
+        int shellMsg;
+        readonly HashSet<IntPtr> attention = new HashSet<IntPtr>();
+
+        IntPtr ShellHook(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled)
+        {
+            if (msg != shellMsg || shellMsg == 0) return IntPtr.Zero;
+            int code = wp.ToInt32();
+            if (code == 0x8006)   // HSHELL_FLASH
+            {
+                if (lp == Native.GetForegroundWindow() || !attention.Add(lp)) return IntPtr.Zero;
+                var it = items.FirstOrDefault(i => i.Windows.Any(w => w.Hwnd == lp));
+                if (it != null) { Bounce(it); if (hidden) { showUntil = DateTime.Now.AddSeconds(3); Reveal(); } }
+                PaintAttention();
+            }
+            else if (code == 4 || code == 0x8004 || code == 2)   // activated / destroyed
+            {
+                if (attention.Remove(lp)) PaintAttention();
+            }
+            return IntPtr.Zero;
+        }
+
+        void PaintAttention()
+        {
+            foreach (var it in items)
+            {
+                if (it.Dot == null) continue;
+                bool want = it.Windows.Any(w => attention.Contains(w.Hwnd));
+                it.Dot.Fill = UI.Br(want ? UI.Orange : "#BFFFFFFF");
+                it.Dot.Width = want ? 8 : 4;
+            }
+        }
+
+        /// Win+1…9: the n-th app in the dock, like the Windows taskbar.
+        public bool ActivateNumber(int n)
+        {
+            var apps = items.Where(i => !i.Special && !i.Separator && !i.Fixed).ToList();
+            if (n < 1 || n > apps.Count) return false;
+            Click(apps[n - 1]);
+            return true;
         }
 
         static void Fade(UIElement e, double to, int ms) =>
@@ -348,6 +395,7 @@ namespace Island
             string sig = (binFull ? "full|" : "") + string.Join("|", list.Select(i => i.Key + ":" + (i.Windows.Count > 0 ? "1" : "0")));
             if (sig != signature) { signature = sig; Build(list); }
             else for (int i = 0; i < list.Count; i++) items[i].Windows = list[i].Windows;
+            if (attention.Count > 0) { attention.RemoveWhere(h => !Native.IsWindow(h)); PaintAttention(); }
         }
 
         void Rebuild() { signature = ""; Tick(); }
@@ -767,6 +815,42 @@ namespace Island
                 int i = it.Pin != null ? settings.Pinned.IndexOf(it.Pin) : -1;
                 left.Visibility = right.Visibility = i >= 0 ? Visibility.Visible : Visibility.Collapsed;
                 left.IsEnabled = i > 0; right.IsEnabled = i >= 0 && i < settings.Pinned.Count - 1;
+            };
+            // jump list: recent files (or folders, for File Explorer) and the app's own tasks, filled in when the menu opens
+            var jump = new List<object>();
+            m.Opened += (s, e) =>
+            {
+                foreach (var o in jump) m.Items.Remove(o);
+                jump.Clear();
+                string exe = System.IO.Path.GetFileName(it.Launch ?? "");
+                if (string.IsNullOrEmpty(exe) || it.Special) return;
+                int at = 0;
+                void Add(object o) { m.Items.Insert(at++, o); jump.Add(o); }
+                var recent = JumpList.For(exe);
+                if (recent.Count > 0)
+                {
+                    Add(new MenuItem { Header = recent[0].Folder ? "Recent folders" : "Recent", IsEnabled = false });
+                    foreach (var r in recent)
+                    {
+                        var path = r.Path;
+                        var mi = new MenuItem { Header = r.Name.Replace("_", "__"), ToolTip = path };
+                        try { var ic = Icons.Get(path, 32); if (ic != null) mi.Icon = new Image { Source = ic, Width = 16, Height = 16 }; } catch { }
+                        mi.Click += (s2, e2) =>
+                        {
+                            if (r.Folder && settings.FilesOpenFolders) FilesWindow.Open(path);
+                            else Open(path, null);
+                        };
+                        Add(mi);
+                    }
+                    Add(new Separator());
+                }
+                string priv = exe.ToLowerInvariant() switch { "chrome.exe" => "--incognito", "msedge.exe" => "--inprivate", "firefox.exe" => "-private-window", "brave.exe" => "--incognito", _ => null };
+                if (priv != null)
+                {
+                    var p = new MenuItem { Header = "New private window" };
+                    p.Click += (s2, e2) => { Bounce(it); Open(it.Launch, priv); };
+                    Add(p); Add(new Separator());
+                }
             };
             m.Items.Add(open); m.Items.Add(close); m.Items.Add(new Separator()); m.Items.Add(pin); m.Items.Add(left); m.Items.Add(right);
             m.Items.Add(new Separator()); m.Items.Add(KeepOnScreenItem(m));

@@ -150,6 +150,9 @@ namespace Island
             island.ControlCentreRequested += () => panel.Toggle(dock.PillScreenRect());
             WinKey.Key = (vk, win) =>
             {
+                // Win+1…9 open the dock's apps while the Windows taskbar is hidden
+                if (win && vk >= 0x31 && vk <= 0x39 && Taskbar.Hidden)
+                { app.Dispatcher.BeginInvoke(new Action(() => dock.ActivateNumber(vk - 0x30))); return true; }
                 if (!settings.ReplaceWindowsFlyouts) return false;
                 Action act = null;
                 if (win)
