@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -19,7 +19,7 @@ namespace Island
     /// the mouse reaches the bottom edge of the screen, like an auto-hiding taskbar.
     internal class DockWindow : Window
     {
-        public const double Base = 50, MaxScale = 1.5, Range = 140, Gap = 10, Slot = Base + Gap;
+        public const double Base = 40, MaxScale = 1.45, Range = 120, Gap = 8, Slot = Base + Gap;   // sleeker: smaller icons, tighter spacing
 
         class Item
         {
@@ -80,7 +80,7 @@ namespace Island
             dock = new Border
             {
                 Background = UI.Br("#C728282E"), BorderBrush = UI.Br("#1FFFFFFF"), BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(24), Padding = new Thickness(12, 9, 12, 6), Child = dockRow, VerticalAlignment = VerticalAlignment.Bottom,
+                CornerRadius = new CornerRadius(20), Padding = new Thickness(10, 7, 10, 5), Child = dockRow, VerticalAlignment = VerticalAlignment.Bottom,
                 AllowDrop = true
             };
             icons.PreviewMouseLeftButtonDown += OnDown;
@@ -96,6 +96,7 @@ namespace Island
             };
             icons.LostMouseCapture += (s, e) => { if (dragging) CancelDrag(); press = null; };
             icons.MouseLeave += (s, e) => { if (press == null) Magnify(null); hoverItem = null; hoverTimer.Stop(); };
+            dock.ContextMenu = DockMenu();
             dock.Drop += OnDrop;
             dock.DragOver += OnDragOver;
             dock.DragEnter += OnDragOver;
@@ -117,9 +118,9 @@ namespace Island
             inner.Children.Add(status); inner.Children.Add(clockCol);
             clockPill = new Border
             {
-                Height = 52, CornerRadius = new CornerRadius(26), Background = UI.Br("#C728282E"), BorderBrush = UI.Br("#1FFFFFFF"),
+                Height = 44, CornerRadius = new CornerRadius(22), Background = UI.Br("#C728282E"), BorderBrush = UI.Br("#1FFFFFFF"),
                 BorderThickness = new Thickness(1), Padding = new Thickness(18, 0, 18, 0),
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 12, 17),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 12, 14),
                 Cursor = Cursors.Hand, Child = inner
             };
             clockPill.MouseLeftButtonDown += (s, e) => Fade(clockPill, 0.75, 80);
@@ -167,7 +168,7 @@ namespace Island
             bool near = !hidden && pt.y >= screenH - 96 * scale;            // over the dock's strip while it's up
             bool busy = press != null || dragging || keepShown() || (clockPill.ContextMenu?.IsOpen ?? false) || AnyMenuOpen
                         || (DateTime.Now - lastDragOver).TotalMilliseconds < 700;   // something is being dragged over the dock
-            bool want = atEdge || near || busy || DateTime.Now < showUntil;
+            bool want = atEdge || near || busy || DateTime.Now < showUntil || !settings.DockAutoHide;   // "Keep dock on screen"
             if (want) { lastWanted = DateTime.Now; if (hidden) Reveal(); }
             else if (!hidden && (DateTime.Now - lastWanted).TotalMilliseconds > 450) { Magnify(null); SetHidden(true); }
         }
@@ -207,9 +208,34 @@ namespace Island
             root.BeginAnimation(OpacityProperty, new DoubleAnimation(hide ? 0 : 1, TimeSpan.FromMilliseconds(hide ? 200 : 180)));
         }
 
+        /// "Keep dock on screen": when ticked the dock stays up instead of sliding away (settings.DockAutoHide = false).
+        MenuItem KeepOnScreenItem(ContextMenu m)
+        {
+            var keep = new MenuItem { Header = "Keep dock on screen", IsCheckable = true };
+            keep.Click += (s, e) =>
+            {
+                settings.DockAutoHide = !keep.IsChecked; settings.Save();
+                if (!settings.DockAutoHide) Reveal(); else lastWanted = DateTime.Now;   // auto-hide resumes once the mouse leaves
+            };
+            m.Opened += (s, e) => keep.IsChecked = !settings.DockAutoHide;
+            return keep;
+        }
+
+        /// Right-click on an empty part of the dock.
+        ContextMenu DockMenu()
+        {
+            var m = new ContextMenu(); m.Opened += (s, e) => openMenus++; m.Closed += (s, e) => openMenus = Math.Max(0, openMenus - 1);
+            m.Items.Add(KeepOnScreenItem(m));
+            var edit = new MenuItem { Header = "Edit pinned apps (settings.json)" };
+            edit.Click += (s, e) => Open("notepad.exe", "\"" + System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "IslandDock", "settings.json") + "\"");
+            m.Items.Add(edit);
+            return m;
+        }
+
         ContextMenu PillMenu()
         {
             var m = new ContextMenu(); m.Opened += (s, e) => openMenus++; m.Closed += (s, e) => openMenus = Math.Max(0, openMenus - 1);
+            m.Items.Add(KeepOnScreenItem(m));
             var toastsItem = new MenuItem { Header = "Show notifications in the island", IsCheckable = true };
             toastsItem.Click += (s, e) => { settings.IslandToasts = toastsItem.IsChecked; settings.Save(); ToastsToggled?.Invoke(settings.IslandToasts); };
             m.Opened += (s, e) => toastsItem.IsChecked = settings.IslandToasts;
@@ -308,7 +334,7 @@ namespace Island
             {
                 if (it.Separator)
                 {
-                    var sep = new Border { Width = 1, Height = 44, Background = UI.Br("#2EFFFFFF"), Margin = new Thickness(5, 0, 5, 10), VerticalAlignment = VerticalAlignment.Bottom };
+                    var sep = new Border { Width = 1, Height = 34, Background = UI.Br("#2EFFFFFF"), Margin = new Thickness(5, 0, 5, 9), VerticalAlignment = VerticalAlignment.Bottom };
                     icons.Children.Add(sep);
                     it.BaseCenter = x + 5.5; x += 11; afterSep = true;
                     continue;
@@ -320,13 +346,13 @@ namespace Island
                 it.Lift = new TranslateTransform();
                 it.Box = new Border { Width = Base, Height = Base, RenderTransform = it.Lift, Background = Brushes.Transparent };
                 if (it.Special)
-                    it.Box.Child = new Border { CornerRadius = new CornerRadius(13), Background = UI.Br(it.GlyphBg), Child = UI.Icon(it.Glyph, UI.White, 22, 2, true) };
+                    it.Box.Child = new Border { CornerRadius = new CornerRadius(10), Background = UI.Br(it.GlyphBg), Child = UI.Icon(it.Glyph, UI.White, 18, 2, true) };
                 else
                 {
                     var src = Icons.Get(it.Icon);
                     it.Box.Child = src != null
                         ? new Image { Source = src, Stretch = Stretch.Uniform }
-                        : new Border { CornerRadius = new CornerRadius(13), Background = UI.Br("#3A3A3F"), Child = Letter(it.Name) };
+                        : new Border { CornerRadius = new CornerRadius(10), Background = UI.Br("#3A3A3F"), Child = Letter(it.Name) };
                     RenderOptions.SetBitmapScalingMode(it.Box, BitmapScalingMode.HighQuality);
                 }
                 it.Dot = new Ellipse { Width = 4, Height = 4, Fill = UI.Br("#BFFFFFFF"), Margin = new Thickness(0, 3, 0, 0), Opacity = it.Windows.Count > 0 ? 1 : 0 };
@@ -355,7 +381,7 @@ namespace Island
 
         static TextBlock Letter(string name)
         {
-            var t = UI.Text(string.IsNullOrEmpty(name) ? "?" : name.Substring(0, 1), 22, UI.White, true);
+            var t = UI.Text(string.IsNullOrEmpty(name) ? "?" : name.Substring(0, 1), 18, UI.White, true);
             t.HorizontalAlignment = HorizontalAlignment.Center;
             return t;
         }
@@ -664,6 +690,7 @@ namespace Island
                 left.IsEnabled = i > 0; right.IsEnabled = i >= 0 && i < settings.Pinned.Count - 1;
             };
             m.Items.Add(open); m.Items.Add(close); m.Items.Add(new Separator()); m.Items.Add(pin); m.Items.Add(left); m.Items.Add(right);
+            m.Items.Add(new Separator()); m.Items.Add(KeepOnScreenItem(m));
             return m;
         }
 
