@@ -13,7 +13,9 @@ namespace Island
     {
         public class Device { public string Id, Name; public bool Default; }
 
-        [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorCom { }
+        // Made from the class id, not a [ComImport] class: other parts of the app declare the same class, and two such
+        // declarations make .NET refuse the cast ("MMDeviceEnumeratorCom to MMDeviceEnumeratorCom").
+        static object NewEnumerator() => Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")));
 
         [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IMMDeviceEnumerator
@@ -95,7 +97,7 @@ namespace Island
             var list = new List<Device>();
             try
             {
-                var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+                var en = (IMMDeviceEnumerator)NewEnumerator();
                 string def = null;
                 if (en.GetDefaultAudioEndpoint(flow, 1, out var d) == 0) d.GetId(out def);
                 if (en.EnumAudioEndpoints(flow, 1, out var col) != 0) return list;
@@ -117,8 +119,13 @@ namespace Island
                     list.Add(new Device { Id = id, Name = name, Default = id == def });
                 }
             }
-            catch { }
+            catch (Exception ex) { Diag("List", ex); }
             return list;
+        }
+
+        static void Diag(string where, Exception ex)
+        {
+            try { System.IO.File.AppendAllText(System.IO.Path.Combine(Settings.Folder, "log.txt"), DateTime.Now + " AudioDevices." + where + " thread=" + System.Threading.Thread.CurrentThread.GetApartmentState() + " " + ex + Environment.NewLine); } catch { }
         }
 
         public static string DefaultName(int flow) => List(flow).FirstOrDefault(x => x.Default)?.Name;
@@ -127,7 +134,7 @@ namespace Island
         {
             try
             {
-                var pc = (IPolicyConfig)new PolicyConfigCom();
+                var pc = (IPolicyConfig)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")));
                 for (int role = 0; role < 3; role++) pc.SetDefaultEndpoint(id, role);
                 return true;
             }
@@ -138,13 +145,13 @@ namespace Island
         {
             try
             {
-                var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+                var en = (IMMDeviceEnumerator)NewEnumerator();
                 if (en.GetDefaultAudioEndpoint(1, 1, out var dev) != 0) return null;
                 var iid = typeof(IAudioEndpointVolume).GUID;
                 dev.Activate(ref iid, 23, IntPtr.Zero, out object o);
                 return o as IAudioEndpointVolume;
             }
-            catch { return null; }
+            catch (Exception ex) { Diag("Mic", ex); return null; }
         }
 
         /// null when there's no microphone.

@@ -40,6 +40,7 @@ namespace Island
         PillSlider bright, volume; FrameworkElement brightRow; TextBlock brightPct, volPct;
         TextBlock headDate, dayName, dayNum, month, battPct, battStatus, battTime, ipText, down, up;
         readonly Border[] battCells = new Border[4];
+        TextBlock battUse, battLeft, battLeftCap, battHealth, battNote; Border battWear, battCard;
         Ring cpu, ram, disk;
         Border mediaCard, mediaArt; TextBlock mediaTitle, mediaSub; Border mediaPlay; string mediaKey;
 
@@ -222,6 +223,17 @@ namespace Island
             tiles.ColumnDefinitions.Add(new ColumnDefinition()); tiles.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(battTile, 1); tiles.Children.Add(dateTile); tiles.Children.Add(battTile);
 
+            // what the battery itself reports: power in use, time left from the real drain, and wear
+            Stat(out battUse, out var useCap); Stat(out battLeft, out battLeftCap); Stat(out battHealth, out var healthCap);
+            useCap.Text = "Using"; healthCap.Text = "Health";
+            var statsRow = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 6, 0, 0) };
+            statsRow.Children.Add(Stack(1, battUse, useCap)); statsRow.Children.Add(Stack(1, battLeft, battLeftCap)); statsRow.Children.Add(Stack(1, battHealth, healthCap));
+            battWear = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = UI.Br(UI.Green), HorizontalAlignment = HorizontalAlignment.Left };
+            var wearTrack = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = UI.Br(UI.Track), Margin = new Thickness(0, 10, 0, 6), Child = battWear };
+            battNote = Info("", 11);
+            battCard = Card(Stack(0, SectionLabel("Battery"), statsRow, wearTrack, battNote));
+            battCard.Visibility = Visibility.Collapsed;
+
             // system
             cpu = new Ring(42, 5, UI.Yellow, UI.Track, 10); ram = new Ring(42, 5, UI.Purple, UI.Track, 10); disk = new Ring(42, 5, UI.Cyan, UI.Track, 10);
             down = UI.Text("", 11, UI.Green); up = UI.Text("", 11, UI.Cyan);
@@ -235,7 +247,34 @@ namespace Island
                 ActionButton(Glyph.Chart, "Tasks", () => { Hide(); Run("taskmgr.exe"); }),
                 ActionButton(PowerG, "Power", () => { ShowPage(powerPage); })));
 
-            return Stack(Gap, Card(header, new Thickness(Pad + 2, 10, Pad + 2, 10)), Card(grid, new Thickness(8)), Card(quick, new Thickness(6, 10, 6, 2)), sliders, mediaCard, tiles, sys, actions);
+            return Stack(Gap, Card(header, new Thickness(Pad + 2, 10, Pad + 2, 10)), Card(grid, new Thickness(8)), Card(quick, new Thickness(6, 10, 6, 2)), sliders, mediaCard, tiles, battCard, sys, actions);
+        }
+
+        static void Stat(out TextBlock value, out TextBlock caption)
+        {
+            value = UI.Text("", 15, UI.White, true);
+            caption = UI.Text("", 10, UI.Grey);
+        }
+
+        void RefreshBattery()
+        {
+            BatteryInfo.Refresh();
+            if (!BatteryInfo.Valid || !Power.HasBattery) { battCard.Visibility = Visibility.Collapsed; return; }
+            battCard.Visibility = Visibility.Visible;
+            int rate = BatteryInfo.RateMW, secs = BatteryInfo.SecondsLeft, health = BatteryInfo.HealthPct;
+            battUse.Text = rate == 0 ? (Power.OnAc ? "Plugged in" : "—") : Math.Abs(rate / 1000.0).ToString("0.0") + " W";
+            battUse.Foreground = UI.Br(rate > 0 ? UI.Green : Math.Abs(rate) > 20000 ? UI.Orange : UI.White);
+            battLeftCap.Text = rate > 0 ? "Until full" : "Time left";
+            battLeft.Text = secs < 0 ? "—" : BatteryInfo.Duration(secs);
+            battLeft.Foreground = UI.Br(rate < 0 && secs >= 0 && secs < 1200 ? UI.Red : UI.White);
+            battHealth.Text = health < 0 ? "—" : health + "%";
+            battHealth.Foreground = UI.Br(health >= 80 ? UI.Green : health >= 60 ? UI.Yellow : UI.Orange);
+            battWear.Width = Math.Max(4, (W - 2 * Pad - 2) * Math.Max(0, Math.Min(100, health)) / 100.0);
+            battWear.Background = battHealth.Foreground;
+            string note = BatteryInfo.Wh(BatteryInfo.RemainingMWh) + " left of " + BatteryInfo.Wh(BatteryInfo.FullMWh) + " when full";
+            if (BatteryInfo.DesignMWh > 0) note += " (" + BatteryInfo.Wh(BatteryInfo.DesignMWh) + " when new).";
+            if (health >= 0 && health < 60) note += " The battery is worn, so it drains faster and can drop suddenly near the end. A replacement would bring the time back.";
+            battNote.Text = note;
         }
 
         static void Place(Grid g, FrameworkElement e, int r, int c) { Grid.SetRow(e, r); Grid.SetColumn(e, c); e.Margin = new Thickness(4); g.Children.Add(e); }
@@ -661,7 +700,9 @@ namespace Island
             dayName.Text = now.ToString("dddd").ToUpperInvariant(); dayNum.Text = now.Day.ToString(); month.Text = now.ToString("MMMM yyyy");
             battPct.Text = Power.Percent + "%";
             battStatus.Text = Power.Charging ? "Charging" : Power.OnAc ? "Plugged in" : "On battery";
-            battTime.Text = !Power.OnAc && Power.SecondsLeft > 0 ? $"{Power.SecondsLeft / 3600}h {Power.SecondsLeft % 3600 / 60}m left" : "";
+            RefreshBattery();
+            int left = BatteryInfo.Valid && BatteryInfo.SecondsLeft >= 0 ? BatteryInfo.SecondsLeft : Power.SecondsLeft;
+            battTime.Text = !Power.OnAc && left > 0 ? BatteryInfo.Duration(left) + " left" : Power.Charging && BatteryInfo.SecondsLeft > 0 ? BatteryInfo.Duration(BatteryInfo.SecondsLeft) + " to full" : "";
             for (int i = 0; i < 4; i++)
             {
                 double f = Math.Max(0, Math.Min(1, (Power.Percent - i * 25) / 25.0));
