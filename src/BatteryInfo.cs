@@ -69,7 +69,7 @@ namespace Island
             });
         }
 
-        public static string Duration(int secs) => secs < 0 ? "" : secs >= 3600 ? $"{secs / 3600}h {secs % 3600 / 60}m" : $"{Math.Max(1, secs / 60)}m";
+        public static string Duration(int secs) => secs < 0 ? "" : secs >= 3600 ? $"{secs / 3600}h {secs % 3600 / 60}m" : secs >= 60 ? $"{secs / 60}m" : $"{Math.Max(1, secs)}s";
         public static string Wh(int mwh) => (mwh / 1000.0).ToString(mwh < 10000 ? "0.0" : "0") + " Wh";
     }
 }

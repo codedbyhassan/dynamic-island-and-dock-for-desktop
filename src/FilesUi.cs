@@ -67,6 +67,7 @@ namespace Island
                     case "batch": Pick(4); BatchRename(Selected); break;
                     case "ghost": Pick(3); ShowGhost(Selected); break;
                     case "toast": Pick(2); CopySel(true); break;
+                    case "bigcopy": var big = items.FirstOrDefault(i => i.Name == "Holiday video.mp4"); var inv = items.FirstOrDefault(i => i.IsDir && i.Name == "Invoices"); if (big != null && inv != null) _ = Transfer(new[] { big.Path }, inv.Path, false); break;
                     case "conflict": var sub = items.FirstOrDefault(i => i.IsDir && i.Name == "Projects") ?? items.FirstOrDefault(i => i.IsDir); if (sub != null) _ = Transfer(files.Take(2).Select(i => i.Path), sub.Path, false); break;
                 }
             };
@@ -294,9 +295,23 @@ namespace Island
             var before = Entries(target);
             var origins = files.Select(f => (src: f, dst: System.IO.Path.Combine(target, Leaf(f)))).ToList();
             bool ok;
-            using (Busy($"{(move ? "Moving" : "Copying")} {Count(files.Count)} to {NameOf(target)}"))
-                ok = await Sta(() => move ? ShellOps.Move(IntPtr.Zero, files, target, quiet: true) : ShellOps.Copy(IntPtr.Zero, files, target, quiet: true, keepBoth: keepBoth));
-            if (!ok)
+            // copies, and moves to another drive, go through our engine for real progress; a move on the same drive is
+            // just a rename (instant), and "Keep both" uses Windows' own renaming, so those stay with the shell
+            if (!keepBoth && (!move || !files.All(f => SameVolume(f, target))))
+            {
+                var (res, job) = await CopyWithProgress(files, target, move);
+                if (res == CopyResult.Cancelled)
+                {
+                    Toast($"{(move ? "Move" : "Copy")} cancelled · {job.FilesDone} of {job.Files} files done", glyph: G.Close);
+                    return false;
+                }
+                ok = res == CopyResult.Done;
+                if (!ok) files = job.Remaining;   // let Windows finish what we couldn't (it can ask for admin rights)
+            }
+            else
+                using (Busy($"{(move ? "Moving" : "Copying")} {Count(files.Count)} to {NameOf(target)}"))
+                    ok = await Sta(() => move ? ShellOps.Move(IntPtr.Zero, files, target, quiet: true) : ShellOps.Copy(IntPtr.Zero, files, target, quiet: true, keepBoth: keepBoth));
+            if (!ok && files.Count > 0)
             {
                 // maybe it needs admin rights or hit a locked file: let Windows try, with its own prompts
                 ok = move ? ShellOps.Move(Hwnd, files, target) : ShellOps.Copy(Hwnd, files, target);

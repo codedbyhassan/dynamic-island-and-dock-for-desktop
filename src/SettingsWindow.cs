@@ -82,8 +82,24 @@ namespace Island
                 Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Opacity = 0.45 }
             };
             Content = root;
-            root.MouseLeftButtonDown += (s, e) => { if (e.ButtonState == MouseButtonState.Pressed && !(e.OriginalSource is TextBox)) try { DragMove(); } catch { } };
+            // drag the window from empty space only: DragMove swallows the button-up, so starting it over a tab,
+            // switch or button would stop that control from ever getting its click
+            root.MouseLeftButtonDown += (s, e) =>
+            {
+                if (e.ButtonState != MouseButtonState.Pressed || OverControl(e.OriginalSource as DependencyObject)) return;
+                try { DragMove(); } catch { }
+            };
             KeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
+        }
+
+        static bool OverControl(DependencyObject d)
+        {
+            for (; d != null; d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            {
+                if (d is TextBox || d is System.Windows.Controls.Primitives.ButtonBase || d is System.Windows.Controls.Primitives.ScrollBar) return true;
+                if (d is FrameworkElement fe && fe.Cursor == Cursors.Hand) return true;
+            }
+            return false;
         }
 
         void Nav(string key, string text, string glyph)
