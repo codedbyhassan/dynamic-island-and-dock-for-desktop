@@ -15,17 +15,27 @@ namespace Island
     internal class PanelWindow : Window
     {
         const double W = 340, Gap = 10, Pad = 12;
-        const string Chevron = "M9 6l6 6-6 6", Back = "M15 6l-6 6 6 6", LockG = "M7 11h10v9H7zM9 11V8a3 3 0 0 1 6 0v3";
+        const string Plane = "M10 3.5a2 2 0 0 1 4 0V9l7 4v2l-7-2v4.5l2.5 2V21L12 20l-4.5 1v-1.5l2.5-2V13l-7 2v-2l7-4z",
+            Leaf = "M5 19c0-8 5-13 15-14-1 10-6 15-14 15M5 19l7-7", Hotspot = "M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8",
+            Cast = "M3 8V6a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-6M3 12a7 7 0 0 1 7 7M3 16a3 3 0 0 1 3 3M3 19h.01",
+            Share = "M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4",
+            Captions = "M3 6h18v12H3zM7 11h3M7 14h6M14 11h3M16 14h1", Access = "M12 4a2 2 0 1 0 0 .01M5 8l7 1.5L19 8M12 9.5V14l-3 6M12 14l3 6",
+            PowerG = "M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0", SignOutG = "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10", CheckG = "M5 12l5 5 9-10",
+            Chevron = "M9 6l6 6-6 6", Back = "M15 6l-6 6 6 6", LockG = "M7 11h10v9H7zM9 11V8a3 3 0 0 1 6 0v3";
 
         readonly Stats stats; readonly Media media;
         readonly Grid pages = new Grid();
-        readonly ScrollViewer mainPage, wifiPage, btPage;
+        readonly ScrollViewer mainPage, wifiPage, btPage, soundPage, powerPage;
         DateTime hiddenAt = DateTime.MinValue;
         public bool StayOpen;
         Rect anchor;
 
         // main page refs
         WideTile wifiTile, btTile, muteTile, darkTile;
+        SmallTile airTile, saverTile, nightTile, dndTile, hotTile, micTile;
+        TextBlock outName;
+        // sound page refs
+        StackPanel outList, inList; Switch soundSwitch;
         PillSlider bright, volume; FrameworkElement brightRow; TextBlock brightPct, volPct;
         TextBlock headDate, dayName, dayNum, month, battPct, battStatus, battTime, ipText, down, up;
         readonly Border[] battCells = new Border[4];
@@ -48,7 +58,9 @@ namespace Island
             mainPage = Scroll(BuildMain());
             wifiPage = Scroll(BuildWifi());
             btPage = Scroll(BuildBt());
-            pages.Children.Add(mainPage); pages.Children.Add(wifiPage); pages.Children.Add(btPage);
+            soundPage = Scroll(BuildSound());
+            powerPage = Scroll(BuildPower());
+            pages.Children.Add(mainPage); pages.Children.Add(wifiPage); pages.Children.Add(btPage); pages.Children.Add(soundPage); pages.Children.Add(powerPage);
             Content = pages;
             ShowPage(mainPage);
             Deactivated += (s, e) => { if (StayOpen) return; AnimateOut(); hiddenAt = DateTime.Now; };
@@ -132,7 +144,45 @@ namespace Island
             volPct = UI.Text("", 11, UI.Grey);
             volume.Changed += v => { Audio.Volume = v; volPct.Text = Math.Round(v * 100) + "%"; };
             brightRow = Labeled("Display", brightPct, bright);
-            var sliders = Card(Stack(Gap, brightRow, Labeled("Sound", volPct, volume)));
+            // output device: opens the sound page to pick speakers / headphones / microphone
+            outName = UI.Text("", 11, UI.Grey);
+            var outIcon = UI.Icon(Glyph.Speaker, UI.Grey, 12); outIcon.Margin = new Thickness(0, 0, 6, 0); outIcon.VerticalAlignment = VerticalAlignment.Center;
+            var outCh = UI.Icon(Chevron, UI.Grey, 11); outCh.VerticalAlignment = VerticalAlignment.Center;
+            var outDp = new DockPanel();
+            DockPanel.SetDock(outIcon, Dock.Left); DockPanel.SetDock(outCh, Dock.Right);
+            outDp.Children.Add(outIcon); outDp.Children.Add(outCh); outDp.Children.Add(outName);
+            var outRow = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, -4, 0, 0), Background = UI.Br("#00000000"), Cursor = Cursors.Hand, Child = outDp };
+            outRow.MouseEnter += (s, e) => outRow.Background = UI.Br("#14FFFFFF"); outRow.MouseLeave += (s, e) => outRow.Background = UI.Br("#00000000");
+            outRow.MouseLeftButtonUp += (s, e) => { ShowPage(soundPage); LoadSound(); };
+            var sliders = Card(Stack(Gap, brightRow, Labeled("Sound", volPct, volume), outRow));
+
+            // compact toggles, like Windows' quick settings
+            airTile = new SmallTile(Plane, "Airplane", UI.Orange);
+            saverTile = new SmallTile(Leaf, "Energy saver", UI.Green);
+            nightTile = new SmallTile(Glyph.Sun, "Night light", UI.Orange);
+            dndTile = new SmallTile(Glyph.Moon, "Focus", UI.Purple);
+            hotTile = new SmallTile(Hotspot, "Hotspot", UI.Blue);
+            micTile = new SmallTile(Glyph.Mic, "Mic", UI.Red);
+            airTile.Toggled = async on => { await QuickSettings.SetAirplane(on); RefreshTiles(); };
+            saverTile.Toggled = on =>
+            {
+                if (QuickSettings.EnergySaver == null) { Hide(); Run("ms-settings:batterysaver"); return; }
+                QuickSettings.SetEnergySaver(on); RefreshTilesSoon();
+            };
+            nightTile.Toggled = on => { if (!QuickSettings.SetNightLight(on)) { Hide(); Run("ms-settings:nightlight"); } RefreshTilesSoon(); };
+            dndTile.Toggled = on => { var st = Settings.Current; if (st == null) return; st.DoNotDisturb = on; st.Save(); RefreshTiles(); };
+            hotTile.Toggled = async on => { if (!await QuickSettings.SetHotspot(on)) { Hide(); Run("ms-settings:network-mobilehotspot"); } RefreshTiles(); };
+            micTile.Toggled = on => { AudioDevices.MicMuted = !on; RefreshTiles(); };
+            var quick = new System.Windows.Controls.Primitives.UniformGrid { Columns = 4 };
+            foreach (var t in new FrameworkElement[] {
+                airTile, saverTile, nightTile, dndTile, hotTile, micTile,
+                SmallTile.Launcher(Cast, "Cast", () => { Hide(); Native.SendKeys(0x5B, 0x4B); }),
+                SmallTile.Launcher(Share, "Nearby", () => { Hide(); Run("ms-settings:crossdevice"); }),
+                SmallTile.Launcher(Captions, "Captions", () => { Hide(); Native.SendKeys(0x5B, 0x11, 0x4C); }),
+                SmallTile.Launcher(Access, "Accessibility", () => { Hide(); Run("ms-settings:easeofaccess"); }),
+                SmallTile.Launcher(Glyph.Wifi, "Network", () => { Hide(); Run("ms-settings:network"); }),
+                SmallTile.Launcher(Glyph.Battery, "Power", () => { Hide(); Run("ms-settings:powersleep"); }) })
+                quick.Children.Add(t);
 
             // now playing
             mediaArt = new Border { Width = 46, Height = 46, CornerRadius = new CornerRadius(10), Background = UI.Br(UI.Purple), ClipToBounds = true };
@@ -177,9 +227,9 @@ namespace Island
                 ActionButton(Glyph.Snip, "Snip", () => { Hide(); Native.SendKeys(0x5B, 0x10, 0x53); }),
                 ActionButton(Glyph.Gear, "Settings", () => { Hide(); Run("ms-settings:"); }),
                 ActionButton(Glyph.Chart, "Tasks", () => { Hide(); Run("taskmgr.exe"); }),
-                ActionButton(Glyph.Lock, "Lock", () => { Hide(); Native.LockWorkStation(); })));
+                ActionButton(PowerG, "Power", () => { ShowPage(powerPage); })));
 
-            return Stack(Gap, Card(header, new Thickness(Pad + 2, 10, Pad + 2, 10)), Card(grid, new Thickness(8)), sliders, mediaCard, tiles, sys, actions);
+            return Stack(Gap, Card(header, new Thickness(Pad + 2, 10, Pad + 2, 10)), Card(grid, new Thickness(8)), Card(quick, new Thickness(6, 10, 6, 2)), sliders, mediaCard, tiles, sys, actions);
         }
 
         static void Place(Grid g, FrameworkElement e, int r, int c) { Grid.SetRow(e, r); Grid.SetColumn(e, c); e.Margin = new Thickness(4); g.Children.Add(e); }
@@ -354,13 +404,92 @@ namespace Island
         }
 
         // ================= shared pieces =================
+        // ================= Sound page =================
+        UIElement BuildSound()
+        {
+            soundSwitch = new Switch();
+            soundSwitch.Changed = on => { Audio.Muted = !on; RefreshTiles(); };
+            outList = new StackPanel(); inList = new StackPanel();
+            var links = new StackPanel { Orientation = Orientation.Horizontal };
+            links.Children.Add(Pill("Volume mixer", () => { Hide(); Run("ms-settings:apps-volume"); }));
+            links.Children.Add(Pill("Sound settings", () => { Hide(); Run("ms-settings:sound"); }, 8));
+            return Stack(Gap, PageHeader("Sound", soundSwitch), Card(Stack(6, SectionLabel("Output"), ListScroll(outList, 220))), Card(Stack(6, SectionLabel("Input"), ListScroll(inList, 180))), links);
+        }
+
+        void LoadSound()
+        {
+            soundSwitch.Set(!Audio.Muted);
+            Fill(outList, 0, Glyph.Speaker); Fill(inList, 1, Glyph.Mic);
+            void Fill(StackPanel list, int flow, string glyph)
+            {
+                list.Children.Clear();
+                var devs = AudioDevices.List(flow);
+                if (devs.Count == 0) { list.Children.Add(Info(flow == 0 ? "No speakers or headphones found." : "No microphone found.", 11)); return; }
+                foreach (var d in devs)
+                {
+                    var name = UI.Text(d.Name, 12, UI.White, d.Default); name.VerticalAlignment = VerticalAlignment.Center; name.Margin = new Thickness(10, 0, 0, 0);
+                    var ic = UI.Icon(glyph, d.Default ? UI.Blue : UI.Grey, 14); ic.VerticalAlignment = VerticalAlignment.Center;
+                    var dp = new DockPanel();
+                    DockPanel.SetDock(ic, Dock.Left); dp.Children.Add(ic);
+                    if (d.Default) { var ck = UI.Icon(CheckG, UI.Blue, 13); ck.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(ck, Dock.Right); dp.Children.Add(ck); }
+                    dp.Children.Add(name);
+                    var row = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 9, 10, 9), Margin = new Thickness(0, 1, 0, 1), Background = UI.Br(d.Default ? "#1A0A84FF" : "#00000000"), Cursor = Cursors.Hand, Child = dp };
+                    if (!d.Default)
+                    {
+                        row.MouseEnter += (s, e) => row.Background = UI.Br("#14FFFFFF"); row.MouseLeave += (s, e) => row.Background = UI.Br("#00000000");
+                        row.MouseLeftButtonUp += (s, e) => { AudioDevices.SetDefault(d.Id); LoadSound(); RefreshTiles(); };
+                    }
+                    list.Children.Add(row);
+                }
+            }
+        }
+
+        // ================= Power page =================
+        UIElement BuildPower()
+        {
+            var rows = Stack(2,
+                PowerRow(Glyph.Lock, "Lock", null, () => Native.LockWorkStation()),
+                PowerRow(Glyph.Moon, "Sleep", null, QuickSettings.Sleep),
+                PowerRow(SignOutG, "Sign out", "Click again to sign out", QuickSettings.SignOut),
+                PowerRow(Glyph.Reset, "Restart", "Click again to restart", QuickSettings.Restart),
+                PowerRow(PowerG, "Shut down", "Click again to shut down", QuickSettings.ShutDown));
+            var note = Info("Restart, shut down and sign out close your apps, so they ask for a second click.", 11);
+            return Stack(Gap, PageHeader("Power", null), Card(rows, new Thickness(6)), Card(note));
+        }
+
+        FrameworkElement PowerRow(string glyph, string text, string confirm, Action act)
+        {
+            var circle = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Background = UI.Br(UI.Track), Child = UI.Icon(glyph, UI.White, 15) };
+            var title = UI.Text(text, 13, UI.White, true);
+            var sub = UI.Text("", 10, UI.Red); sub.Visibility = Visibility.Collapsed;
+            var texts = Stack(0, title, sub); texts.VerticalAlignment = VerticalAlignment.Center; texts.Margin = new Thickness(10, 0, 0, 0);
+            var dp = new DockPanel(); DockPanel.SetDock(circle, Dock.Left); dp.Children.Add(circle); dp.Children.Add(texts);
+            var row = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(8), Background = UI.Br("#00000000"), Cursor = Cursors.Hand, Child = dp };
+            row.MouseEnter += (s, e) => row.Background = UI.Br("#14FFFFFF"); row.MouseLeave += (s, e) => row.Background = UI.Br("#00000000");
+            DateTime armed = DateTime.MinValue;
+            row.MouseLeftButtonUp += async (s, e) =>
+            {
+                if (confirm != null && (DateTime.Now - armed).TotalSeconds > 4)
+                {
+                    var mine = armed = DateTime.Now; sub.Text = confirm; sub.Visibility = Visibility.Visible; circle.Background = UI.Br(UI.Red);
+                    await System.Threading.Tasks.Task.Delay(4000);
+                    if (armed == mine) { sub.Visibility = Visibility.Collapsed; circle.Background = UI.Br(UI.Track); armed = DateTime.MinValue; }
+                    return;
+                }
+                armed = DateTime.MinValue; sub.Visibility = Visibility.Collapsed; circle.Background = UI.Br(UI.Track);
+                Hide(); ShowPage(mainPage); act();
+            };
+            return row;
+        }
+
         FrameworkElement PageHeader(string title, Switch sw)
         {
             var back = UI.RoundButton(Back, UI.Track, UI.White, 30, () => { ShowPage(mainPage); RefreshTiles(); }, "Back");
             var t = UI.Text(title, 15, UI.White, true); t.Margin = new Thickness(10, 0, 0, 0);
             var dp = new DockPanel();
-            DockPanel.SetDock(back, Dock.Left); DockPanel.SetDock(sw, Dock.Right);
-            dp.Children.Add(back); dp.Children.Add(sw); dp.Children.Add(t);
+            DockPanel.SetDock(back, Dock.Left); dp.Children.Add(back);
+            if (sw != null) { DockPanel.SetDock(sw, Dock.Right); dp.Children.Add(sw); }
+            dp.Children.Add(t);
             return Card(dp, new Thickness(Pad, 10, Pad, 10));
         }
 
@@ -461,6 +590,13 @@ namespace Island
             btTile.Set(b, b == false ? "Off" : "On");
             bool m = Audio.Muted; muteTile.Set(m, m ? "Sound off" : "Sound on");
             bool d = Theme.IsDark(); darkTile.Set(d, d ? "On" : "Off");
+            airTile.Set(QuickSettings.Airplane);
+            saverTile.Set(QuickSettings.EnergySaver ?? false);
+            nightTile.Set(QuickSettings.NightLight ?? false);
+            dndTile.Set(Settings.Current?.DoNotDisturb ?? false);
+            hotTile.Set(QuickSettings.Hotspot ?? false);
+            var mic = AudioDevices.MicMuted; micTile.Set(mic.HasValue ? !mic.Value : (bool?)null);
+            outName.Text = AudioDevices.DefaultName(0) ?? "No output device";
             if (b == true)
             {
                 var p = await Bluetooth.Paired();
@@ -468,6 +604,8 @@ namespace Island
                 btTile.Set(true, c > 0 ? c + " connected" : "On · " + p.Count + " paired");
             }
         }
+
+        async void RefreshTilesSoon() { await System.Threading.Tasks.Task.Delay(1200); RefreshTiles(); }
 
         public void Refresh(bool full)
         {
@@ -539,6 +677,39 @@ namespace Island
                 circle.Background = UI.Br(on == true ? onColor : "#48484A");
                 circle.Child = UI.Icon(glyph, UI.White, 15);
                 Opacity = on.HasValue ? 1 : 0.5;
+            }
+        }
+
+        /// Small square toggle (icon over a label), or a plain launcher.
+        class SmallTile : StackPanel
+        {
+            readonly string glyph, onColor; readonly Border box; bool? on; readonly bool launcher;
+            public Action<bool> Toggled; Action launch;
+            public SmallTile(string glyph, string title, string onColor, bool launcher = false)
+            {
+                this.glyph = glyph; this.onColor = onColor; this.launcher = launcher;
+                Margin = new Thickness(2, 0, 2, 8); Cursor = Cursors.Hand; Background = Brushes.Transparent;
+                box = new Border { Width = 50, Height = 44, CornerRadius = new CornerRadius(14), HorizontalAlignment = HorizontalAlignment.Center };
+                var t = UI.Text(title, 10, UI.Grey); t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 5, 0, 0);
+                Children.Add(box); Children.Add(t);
+                ToolTip = title;
+                System.Windows.Automation.AutomationProperties.SetName(this, title);
+                MouseLeftButtonUp += (s, e) =>
+                {
+                    if (this.launcher) { launch?.Invoke(); return; }
+                    if (!on.HasValue) return;
+                    on = !on.Value; Paint(); Toggled?.Invoke(on.Value);
+                };
+                MouseEnter += (s, e) => box.Opacity = 0.85; MouseLeave += (s, e) => box.Opacity = 1;
+                Set(launcher ? false : (bool?)null);
+            }
+            public static SmallTile Launcher(string glyph, string title, Action a) => new SmallTile(glyph, title, UI.Track, true) { launch = a };
+            public void Set(bool? value) { on = value; Paint(); }
+            void Paint()
+            {
+                box.Background = UI.Br(on == true ? onColor : UI.Track);
+                box.Child = UI.Icon(glyph, UI.White, 17);
+                Opacity = on.HasValue || launcher ? 1 : 0.45;
             }
         }
 

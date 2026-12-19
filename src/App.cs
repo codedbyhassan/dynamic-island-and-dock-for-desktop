@@ -117,7 +117,7 @@ namespace Island
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
 
         readonly Application app;
-        readonly Settings settings = Settings.Load();
+        readonly Settings settings = Settings.Current = Settings.Load();
         readonly Stats stats = new Stats();
         readonly Media media;
         IslandWindow island; DockWindow dock; PanelWindow panel;
@@ -173,7 +173,7 @@ namespace Island
                 return true;
             };
             notes = new Notifications(settings);
-            notes.Arrived += t => { if (settings.IslandToasts) island.ShowToast(t); };
+            notes.Arrived += t => { if (settings.IslandToasts && !settings.DoNotDisturb) island.ShowToast(t); };
             island.Notes = notes;
             notes.Changed += island.NotesChanged;
             dock.ToastsToggled += on => { if (!on) notes.RestoreWindowsBanners(); };

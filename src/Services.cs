@@ -547,6 +547,8 @@ namespace Island
         public int VlcPort { get; set; } = 8089;
         /// Show notifications as banners in the island.
         public bool IslandToasts { get; set; } = true;
+        public bool DoNotDisturb { get; set; }            // no notification banners in the island
+        public static Settings Current;
         public bool ReplaceWindowsFlyouts { get; set; } = true;   // volume/media keys, Win+A, Win+N go to the island instead of Windows' popups
         /// The island is tucked away into a small bar.
         public bool IslandHidden { get; set; }
