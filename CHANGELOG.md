@@ -5,7 +5,7 @@
 - Fixed: the Downloads folder opened empty and the island's Downloads tab found nothing (the Downloads folder's path was read wrongly).
 - Downloads from **Internet Download Manager** now show in the island with their real progress and speed, and the recent list includes IDM's category folders.
 - The Downloads folder in Files is sorted newest first, with its own sort setting.
-- Island: **Clear** button in the Downloads tab empties the list (files are not deleted); new downloads show up again.
+- Island: **Clear** button in the Downloads tab empties the list, and **✕** on a row removes just that one (files are not deleted). Simpler, centred empty state.
 - **Files**: a new File Explorer window in three styles (Dashboard, Midnight, Minimal), each in light and dark, following Windows' theme. It has a Home page, This PC, tabs, search, four views with thumbnails, Windows' own right-click menu, file operations with Undo, drag and drop, and a details pane. It opens from the dock, Win+E and any folder opened in Windows; one dock menu tick turns that off.
 - Island: new Live Activities for **downloads** (with a "Saved" check), **microphone/camera in use**, **volume** changes and **Wi‑Fi** changes.
 - Island: new **Downloads** tab, and the System tab now has a live network graph and shows what's using the mic or camera.

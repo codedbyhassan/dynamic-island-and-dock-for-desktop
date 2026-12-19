@@ -546,6 +546,7 @@ namespace Island
         public string FilesSort { get; set; } = "name";         // name | modified | size | type
         public bool FilesSortDesc { get; set; }
         public DateTime DownloadsClearedAt { get; set; }        // the island's Downloads list shows only what came after this
+        public List<string> DownloadsHidden { get; set; } = new List<string>();   // downloads taken off the island's list one by one
         public string FilesDownloadsSort { get; set; } = "modified"; public bool FilesDownloadsSortDesc { get; set; }
         public bool FilesHidden { get; set; }
         public bool FilesExtensions { get; set; } = true;

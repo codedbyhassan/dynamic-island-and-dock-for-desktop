@@ -855,7 +855,8 @@ namespace Island
                         });
                     }
                     var cleared = settings.DownloadsClearedAt;
-                    var files = Downloads.Recent(5, cleared);
+                    var hidden = new HashSet<string>(settings.DownloadsHidden, StringComparer.OrdinalIgnoreCase);
+                    var files = Downloads.Recent(5, cleared, hidden);
                     clear.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
                     if (files.Count > 0)
                     {
@@ -867,17 +868,33 @@ namespace Island
                         string path = f.FullName;
                         var icon = new Image { Width = 30, Height = 30, Source = FileIcons.Get(path, 48), Margin = new Thickness(0, 0, 12, 0) };
                         var when = UI.Text(Ago(f.LastWriteTime) + " · " + Downloads.Size(f.Length), 12, UI.Grey);
-                        var show = UI.RoundButton("M3 7h6l2 2h10v10H3z", "#2C2C2E", UI.Grey, 30, () => { Collapse(); FilesWindow.Open(Downloads.Folder, path); }, "Show in folder");
+                        var show = UI.RoundButton("M3 7h6l2 2h10v10H3z", "#2C2C2E", UI.Grey, 30, () => { Collapse(); FilesWindow.Open(System.IO.Path.GetDirectoryName(path), path); }, "Show in folder");
+                        // ✕ takes just this one off the list (the file stays)
+                        var remove = UI.RoundButton(Glyph.Close, "#2C2C2E", UI.Grey, 30, () =>
+                        {
+                            if (!settings.DownloadsHidden.Contains(path, StringComparer.OrdinalIgnoreCase)) settings.DownloadsHidden.Add(path);
+                            if (settings.DownloadsHidden.Count > 200) settings.DownloadsHidden.RemoveAt(0);
+                            settings.Save(); shape = null; refreshBody?.Invoke();
+                        }, "Remove from list", false, 12);
+                        remove.Margin = new Thickness(6, 0, 0, 0); show.Margin = new Thickness(6, 0, 0, 0);
+                        var name = UI.Text(f.Name, 13, UI.White, true); name.TextTrimming = TextTrimming.CharacterEllipsis;
                         var row = new DockPanel();
-                        DockPanel.SetDock(icon, Dock.Left); DockPanel.SetDock(show, Dock.Right);
-                        row.Children.Add(icon); row.Children.Add(show); row.Children.Add(UI.Col(1, UI.Text(f.Name, 13, UI.White, true), when));
+                        DockPanel.SetDock(icon, Dock.Left); DockPanel.SetDock(remove, Dock.Right); DockPanel.SetDock(show, Dock.Right);
+                        row.Children.Add(icon); row.Children.Add(remove); row.Children.Add(show); row.Children.Add(UI.Col(1, name, when));
                         var item = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(10, 7, 8, 7), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand, Child = row };
                         item.MouseEnter += (s, e) => item.Background = UI.Br("#161618");
                         item.MouseLeave += (s, e) => item.Background = Brushes.Transparent;
                         item.MouseLeftButtonUp += (s, e) => { e.Handled = true; Collapse(); ShellOps.Open(path); };
                         recent.Children.Add(item);
                     }
-                    if (ds.Count == 0 && files.Count == 0) recent.Children.Add(UI.Text(cleared > DateTime.MinValue ? "All clear. New downloads will show up here." : "Nothing downloaded yet.", 13, UI.Grey));
+                    if (ds.Count == 0 && files.Count == 0)
+                    {
+                        // empty: a small centred icon and two words
+                        var empty = UI.Col(8, UI.Icon(Glyph.Download, UI.Grey, 22, 2), UI.Text("No downloads", 13, UI.Grey));
+                        foreach (FrameworkElement c in empty.Children) c.HorizontalAlignment = HorizontalAlignment.Center;
+                        empty.HorizontalAlignment = HorizontalAlignment.Center; empty.Margin = new Thickness(0, 18, 0, 22);
+                        recent.Children.Add(empty);
+                    }
                     Relayout();
                 }
                 foreach (var u in updates) u();
