@@ -14,6 +14,30 @@ namespace Island
         static void Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "--restore-taskbar") { Taskbar.Restore(); return; }
+            if (args.Length > 1 && args[0] == "--icon-preview") { IconArt.SavePreview(args[1]); return; }
+            // elevated helper for "Use Island icons in Windows": the PC-wide folder and drive icons
+            if (args.Length > 2 && args[0] == "--shell-icons")
+            {
+                try { if (args[1] == "apply") WindowsIcons.ApplyShell(args[2]); else WindowsIcons.RestoreShell(args[2]); }
+                catch { Environment.Exit(1); }
+                return;
+            }
+            // used by uninstall.ps1: put every Windows icon back the way it was
+            if (args.Length > 1 && args[0] == "--windows-icons" && args[1] == "restore")
+            {
+                try { WindowsIcons.RestoreUser(); } catch { }
+                if (WindowsIcons.AdminApplied) WindowsIcons.RunElevated("restore");
+                try { var st = Settings.Load(); st.WindowsIcons = false; st.Save(); } catch { }
+                return;
+            }
+            // same as ticking "Use Island icons in Windows" (run it while the app is closed)
+            if (args.Length > 1 && args[0] == "--windows-icons" && args[1] == "apply")
+            {
+                WindowsIcons.ApplyUser();
+                WindowsIcons.RunElevated("apply");
+                var st = Settings.Load(); st.WindowsIcons = true; st.Save();
+                return;
+            }
             if (args.Length > 1 && args[0] == "--media-test") { MediaTest(args[1]).GetAwaiter().GetResult(); return; }
             if (args.Length > 0 && args[0] == "--notifdb-test")
             {

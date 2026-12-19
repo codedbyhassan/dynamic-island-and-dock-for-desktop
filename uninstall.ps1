@@ -17,7 +17,11 @@ Write-Host 'Uninstalling Dynamic Island and Dock for Desktop...' -ForegroundColo
 # 1. Stop the app and bring back the Windows taskbar
 Get-Process Island -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
-if (Test-Path $exe) { Start-Process $exe -ArgumentList '--restore-taskbar' -Wait }
+if (Test-Path $exe) {
+    Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
+    # put Windows' own folder, drive and desktop icons back (asks for admin only if the PC-wide icons were changed)
+    Start-Process $exe -ArgumentList '--windows-icons', 'restore' -Wait
+}
 
 # 2. Give apps their Windows notification banners back
 $settingsFile = Join-Path $Data 'settings.json'

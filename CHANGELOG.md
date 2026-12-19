@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- New icon set drawn in code: glassy folders and glass cards. The dock uses it for Start, File Explorer, Terminal, Settings, Downloads and the Recycle Bin (empty or full).
+- **Use Island icons in Windows**, with a full undo: applies the set to your folders, desktop items, and the PC's plain folder and drive icons. The PC-wide part needs one admin prompt.
+- Dock: **Keep dock on screen** option, and smaller, sleeker icons.
+- Dock: taskbar-style window previews on hover. Dragging something onto an app and holding opens its previews, and resting on a preview restores that window. Shift+click or middle-click opens a new copy of the app.
+- Fixed **Clear all** in the Notifications tab.
+
 ## 1.0.0 — 2026-12-18
 
 First public release.

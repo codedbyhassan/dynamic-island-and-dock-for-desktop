@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -221,11 +222,35 @@ namespace Island
             return keep;
         }
 
+        /// "Use Island icons in Windows": the app's folder-style icons on File Explorer's folders, drives and desktop items.
+        MenuItem WindowsIconsItem(ContextMenu m)
+        {
+            var item = new MenuItem { Header = "Use Island icons in Windows", IsCheckable = true };
+            m.Opened += (s, e) => item.IsChecked = settings.WindowsIcons;
+            item.Click += async (s, e) =>
+            {
+                bool on = item.IsChecked;
+                item.IsEnabled = false;
+                try
+                {
+                    if (on) WindowsIcons.ApplyUser(); else WindowsIcons.RestoreUser();      // your folders and desktop items
+                    // plain folders and drives are PC-wide: one admin prompt (cancelling just skips that part)
+                    if (on || WindowsIcons.AdminApplied)
+                        await System.Threading.Tasks.Task.Run(() => WindowsIcons.RunElevated(on ? "apply" : "restore"));
+                    settings.WindowsIcons = on; settings.Save();
+                }
+                catch { item.IsChecked = !on; }
+                finally { item.IsEnabled = true; }
+            };
+            return item;
+        }
+
         /// Right-click on an empty part of the dock.
         ContextMenu DockMenu()
         {
             var m = new ContextMenu(); m.Opened += (s, e) => openMenus++; m.Closed += (s, e) => openMenus = Math.Max(0, openMenus - 1);
             m.Items.Add(KeepOnScreenItem(m));
+            m.Items.Add(WindowsIconsItem(m));
             var edit = new MenuItem { Header = "Edit pinned apps (settings.json)" };
             edit.Click += (s, e) => Open("notepad.exe", "\"" + System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "IslandDock", "settings.json") + "\"");
             m.Items.Add(edit);
@@ -236,6 +261,7 @@ namespace Island
         {
             var m = new ContextMenu(); m.Opened += (s, e) => openMenus++; m.Closed += (s, e) => openMenus = Math.Max(0, openMenus - 1);
             m.Items.Add(KeepOnScreenItem(m));
+            m.Items.Add(WindowsIconsItem(m));
             var toastsItem = new MenuItem { Header = "Show notifications in the island", IsCheckable = true };
             toastsItem.Click += (s, e) => { settings.IslandToasts = toastsItem.IsChecked; settings.Save(); ToastsToggled?.Invoke(settings.IslandToasts); };
             m.Opened += (s, e) => toastsItem.IsChecked = settings.IslandToasts;
@@ -299,12 +325,40 @@ namespace Island
             list.Add(new Item { Key = "dl", Name = "Downloads", Launch = "explorer.exe", Args = "shell:Downloads", Icon = "shell:Downloads" });
             list.Add(new Item { Key = "bin", Name = "Recycle Bin", Launch = "explorer.exe", Args = "shell:RecycleBinFolder", Icon = "::{645FF040-5081-101B-9F08-00AA002F954E}" });
 
-            string sig = string.Join("|", list.Select(i => i.Key + ":" + (i.Windows.Count > 0 ? "1" : "0")));
+            if (netTick % 5 == 1) binFull = RecycleBinHasItems();
+            string sig = (binFull ? "full|" : "") + string.Join("|", list.Select(i => i.Key + ":" + (i.Windows.Count > 0 ? "1" : "0")));
             if (sig != signature) { signature = sig; Build(list); }
             else for (int i = 0; i < list.Count; i++) items[i].Windows = list[i].Windows;
         }
 
         void Rebuild() { signature = ""; Tick(); }
+
+        // ---------- the app's own icons for Windows' basic items ----------
+        bool binFull;
+
+        /// Which IconArt icon replaces this item's normal icon (Windows' own items only; other apps keep theirs).
+        string ArtFor(Item it)
+        {
+            if (it.Key == "start") return "start";
+            if (it.Key == "dl") return "downloads";
+            if (it.Key == "bin") return binFull ? "recycle-full" : "recycle-empty";
+            string launch = (it.Launch ?? "").Trim();
+            string file = System.IO.Path.GetFileName(launch).ToLowerInvariant();
+            string match = (it.Pin?.Match ?? "").ToLowerInvariant();
+            if (file == "explorer.exe" && string.IsNullOrEmpty(it.Args)) return "explorer";
+            if (launch.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase) || file == "systemsettings.exe" || match == "systemsettings.exe") return "settings";
+            if (file is "wt.exe" or "windowsterminal.exe" or "powershell.exe" or "pwsh.exe" or "cmd.exe" || match is "windowsterminal.exe" or "powershell.exe") return "terminal";
+            if (file == "control.exe") return "controlpanel";
+            return null;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)] struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBin(string root, ref SHQUERYRBINFO info);
+        static bool RecycleBinHasItems()
+        {
+            try { var i = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() }; return SHQueryRecycleBin(null, ref i) == 0 && i.i64NumItems > 0; }
+            catch { return false; }
+        }
 
         static bool Matches(PinnedApp p, AppWindow w)
         {
@@ -345,7 +399,13 @@ namespace Island
 
                 it.Lift = new TranslateTransform();
                 it.Box = new Border { Width = Base, Height = Base, RenderTransform = it.Lift, Background = Brushes.Transparent };
-                if (it.Special)
+                string art = ArtFor(it);
+                if (art != null)
+                {
+                    it.Box.Child = new Image { Source = IconArt.Get(art, 128), Stretch = Stretch.Uniform };
+                    RenderOptions.SetBitmapScalingMode(it.Box, BitmapScalingMode.HighQuality);
+                }
+                else if (it.Special)
                     it.Box.Child = new Border { CornerRadius = new CornerRadius(10), Background = UI.Br(it.GlyphBg), Child = UI.Icon(it.Glyph, UI.White, 18, 2, true) };
                 else
                 {

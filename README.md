@@ -116,6 +116,16 @@ Add `-KeepSettings` to keep `%APPDATA%\IslandDock`.
   - brightness;
   - battery.
 
+### Icons
+
+- The app has its own icon set, drawn in code: glassy folders, each with a tab, paper peeking out and a frosted front, plus rounded glass cards for system items.
+- The dock uses it for Start, File Explorer, Terminal, Settings, Downloads and the Recycle Bin, which shows as empty or full.
+- **Use Island icons in Windows.** Right-click the dock to put the set on Windows itself:
+  - for you only: your Desktop, Documents, Downloads, Music, Pictures and Videos folders, plus This PC, Recycle Bin, Network, Control Panel and your user folder;
+  - for the whole PC, after one admin prompt: plain folders and drives.
+- Untick it to put every original icon back. The original values are backed up in `%LOCALAPPDATA%\IslandDock\icons`, and the uninstaller undoes it too.
+- Some folders keep their old icon until Explorer restarts or you sign out again.
+
 ### Settings
 
 Right-click the dock → **Edit pinned apps (settings.json)** to open `%APPDATA%\IslandDock\settings.json`.
@@ -123,7 +133,8 @@ Right-click the dock → **Edit pinned apps (settings.json)** to open `%APPDATA%
 | Setting | Default | What it does |
 |---|---|---|
 | `HideWindowsTaskbar` | `true` | Hides the Windows taskbar while the app runs |
-| `DockAutoHide` | `true` | Dock slides away until you need it |
+| `DockAutoHide` | `true` | Dock slides away until you need it (right-click → **Keep dock on screen** turns this off) |
+| `WindowsIcons` | `false` | The app's icon set is applied to Windows' own folders, drives and desktop items |
 | `IslandToasts` | `true` | Shows notifications in the island instead of Windows' banners |
 | `IslandHidden` | `false` | Island shrunk to a bar |
 | `MutedApps` | `[]` | Apps whose notifications don't pop up in the island |

@@ -516,6 +516,8 @@ namespace Island
         public List<PinnedApp> Pinned { get; set; } = new List<PinnedApp>();
         public bool HideWindowsTaskbar { get; set; } = true;
         public bool DockAutoHide { get; set; } = true;
+        /// The app's folder-style icons on Windows' own folders, desktop items and drives (see WindowsIcons).
+        public bool WindowsIcons { get; set; }
         /// The user tucked the dock away into the small bar.
         public bool DockCollapsed { get; set; }
         /// Password for VLC's local web remote (only reachable from this PC), once the user turns it on.
