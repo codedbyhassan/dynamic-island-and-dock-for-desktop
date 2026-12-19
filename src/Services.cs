@@ -549,6 +549,8 @@ namespace Island
         public bool IslandToasts { get; set; } = true;
         public bool DoNotDisturb { get; set; }            // no notification banners in the island
         public static Settings Current;
+        public DateTime LastUpdateCheck { get; set; }
+        public string SkippedUpdate { get; set; }
         public bool ReplaceWindowsFlyouts { get; set; } = true;   // volume/media keys, Win+A, Win+N go to the island instead of Windows' popups
         /// The island is tucked away into a small bar.
         public bool IslandHidden { get; set; }
@@ -610,6 +612,7 @@ namespace Island
         }
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "IslandDock");
+        public static string Folder => Dir;
         static string FilePath => Path.Combine(Dir, "settings.json");
 
         public static Settings Load()

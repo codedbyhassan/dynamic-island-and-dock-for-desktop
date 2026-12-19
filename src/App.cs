@@ -182,8 +182,17 @@ namespace Island
                 if (Taskbar.Hidden) Taskbar.Restore(); else Taskbar.Hide();
                 settings.HideWindowsTaskbar = Taskbar.Hidden; settings.Save();
             };
+            SettingsWindow.Quit = Quit;
+            SettingsWindow.ToastsToggled = on => { if (!on) notes.RestoreWindowsBanners(); };
+            SettingsWindow.RestoreBanners = () => { settings.IslandToasts = false; settings.Save(); notes.RestoreWindowsBanners(); };
+            SettingsWindow.TaskbarToggle = () =>
+            {
+                if (Taskbar.Hidden) Taskbar.Restore(); else Taskbar.Hide();
+                settings.HideWindowsTaskbar = Taskbar.Hidden; settings.Save();
+            };
             if (settings.HideWindowsTaskbar) Taskbar.Hide();
             Taskbar.Enforce();
+            CheckForUpdate();
             dock.Tick(); island.Tick();
             dock.Show(); island.Show();
             if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--show-panel") { panel.StayOpen = true; panel.Toggle(dock.PillScreenRect()); }
@@ -264,6 +273,22 @@ namespace Island
             if (restoreTaskbar && !sessionEnding) try { if (Taskbar.Hidden) Taskbar.Restore(); } catch { }
             // quitting gives apps their normal Windows notification banners back
             if (restoreTaskbar && !sessionEnding) try { notes?.RestoreWindowsBanners(); } catch { }
+        }
+
+        /// Once a day, a minute after start: a quiet banner in the island when a newer release is on GitHub.
+        async void CheckForUpdate()
+        {
+            try
+            {
+                await System.Threading.Tasks.Task.Delay(TimeSpan.FromMinutes(1));
+                if ((DateTime.Now - settings.LastUpdateCheck).TotalHours < 20) return;
+                settings.LastUpdateCheck = DateTime.Now; settings.Save();
+                var r = await Updates.Latest();
+                if (r == null || !r.Value.newer || settings.SkippedUpdate == r.Value.tag) return;
+                settings.SkippedUpdate = r.Value.tag; settings.Save();   // tell once per release
+                island.ShowToast(new Toast { App = "Island & Dock", When = DateTime.Now, Title = "Update available: " + r.Value.tag, Body = "Open Settings › About from the dock to get it." });
+            }
+            catch { }
         }
 
         static void Log(Exception ex)

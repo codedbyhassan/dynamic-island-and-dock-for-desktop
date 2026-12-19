@@ -118,6 +118,9 @@ namespace Island
         {
             headDate = UI.Text("", 12, UI.Grey);
             var header = new DockPanel();
+            var gear = UI.RoundButton(Glyph.Gear, "#00000000", UI.Grey, 26, () => { Hide(); SettingsWindow.Open(); }, "Island & Dock settings", false, 14);
+            gear.Margin = new Thickness(6, 0, -4, 0);
+            DockPanel.SetDock(gear, Dock.Right); header.Children.Add(gear);
             DockPanel.SetDock(headDate, Dock.Right); header.Children.Add(headDate);
             header.Children.Add(UI.Text("Control Centre", 15, UI.White, true));
 

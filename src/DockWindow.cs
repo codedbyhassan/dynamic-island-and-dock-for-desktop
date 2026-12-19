@@ -265,8 +265,8 @@ namespace Island
             m.Items.Add(KeepOnScreenItem(m));
             m.Items.Add(WindowsIconsItem(m));
             m.Items.Add(FilesItem(m));
-            var edit = new MenuItem { Header = "Edit pinned apps (settings.json)" };
-            edit.Click += (s, e) => Open("notepad.exe", "\"" + System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "IslandDock", "settings.json") + "\"");
+            var edit = new MenuItem { Header = "Settings…" };
+            edit.Click += (s, e) => SettingsWindow.Open();
             m.Items.Add(edit);
             return m;
         }
@@ -289,8 +289,8 @@ namespace Island
             startup.Click += (s, e) => { settings.StartWithWindows = startup.IsChecked; settings.Save(); Settings.ApplyStartup(settings.StartWithWindows); };
             var tb = new MenuItem { Header = "Show Windows taskbar" };
             tb.Click += (s, e) => TaskbarToggleRequested?.Invoke();
-            var edit = new MenuItem { Header = "Edit pinned apps (settings.json)" };
-            edit.Click += (s, e) => Open("notepad.exe", "\"" + System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "IslandDock", "settings.json") + "\"");
+            var edit = new MenuItem { Header = "Settings…" };
+            edit.Click += (s, e) => SettingsWindow.Open();
             var quit = new MenuItem { Header = "Quit (brings the Windows taskbar back)" };
             quit.Click += (s, e) => QuitRequested?.Invoke();
             m.Opened += (s, e) =>
