@@ -851,7 +851,7 @@ namespace Island
             if (FileIcons.HasThumb(i.Path)) FileIcons.Thumb(i.Path, px >= 96 ? px : 64, img => i.Icon = img);
         }
 
-        static string ArtFor(string loc)
+        internal static string ArtFor(string loc)
         {
             if (loc == "home") return "user";
             if (loc == "pc") return "thispc";

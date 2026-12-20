@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Island downloads: Move to…** Each finished download has a Move to… button. Pick Desktop, Documents, Pictures, Videos, Music, a drive or a folder you used before; › looks inside a folder. Names are never overwritten ("photo (2).jpg"), and a "Moved to …" note with Show appears for a few seconds.
 - **Files**: naming a new folder (or renaming) happens right on the item's row or tile inside the window, where it will sit once saved. List view shows Date modified and Size in their own columns. Pictures, videos and PDFs show their own picture as the icon in every view.
 - **Run box** (Win+R) and **quick links menu** (Win+X) in the island's style, replacing Windows' old ones while "Replace Windows flyouts" is on. The Run box suggests past commands, apps and paths; Ctrl+Shift+Enter runs as administrator.
 - **Files**: typing a path in the address bar suggests matching folders (↑/↓ to pick, Tab to complete, Enter or click to go).

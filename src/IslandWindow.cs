@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Media;
 using System.Windows;
@@ -107,6 +108,7 @@ namespace Island
 
         // the demo download (README screenshots) also shows on the network graph
         static readonly Random demoRnd = new Random(7);
+        bool demoMoveShown;   // ISLAND_DEMO=move opens the Move to… picker once, for screenshots
         double DownBps => Demo.Has("download") ? 3_600_000 + demoRnd.NextDouble() * 1_400_000 : stats.DownBps;
         // ---------- tick ----------
         public void Tick()
@@ -867,10 +869,107 @@ namespace Island
             DockPanel.SetDock(openFolder, Dock.Right); DockPanel.SetDock(clear, Dock.Right);
             head.Children.Add(openFolder); head.Children.Add(clear); head.Children.Add(title);
             col.Children.Add(head);
-            var active = new StackPanel(); var recent = new StackPanel();
-            col.Children.Add(active); col.Children.Add(recent);
+            var active = new StackPanel(); var recent = new StackPanel(); var picker = new StackPanel { Visibility = Visibility.Collapsed };
+            col.Children.Add(active); col.Children.Add(recent); col.Children.Add(picker);
             var updates = new List<Action>();
             string shape = null;
+
+            // ---- Move to…: pick a folder for a finished download, in the island instead of Windows' Save As box ----
+            string movePath = null, moveDir = null, movedNote = null, movedTo = null;
+            void EndPick() { movePath = null; moveDir = null; picker.Visibility = Visibility.Collapsed; head.Visibility = active.Visibility = recent.Visibility = Visibility.Visible; shape = null; refreshBody?.Invoke(); Dispatcher.BeginInvoke(new Action(Relayout), DispatcherPriority.Loaded); }
+            Border FolderRow(string dir, string label, string sub, bool browse)
+            {
+                var icon = new Image { Width = 26, Height = 26, Source = IconArt.Get(FilesWindow.ArtFor(dir), 64), Margin = new Thickness(0, 0, 12, 0) };
+                var name = UI.Text(label, 13, UI.White, true); name.TextTrimming = TextTrimming.CharacterEllipsis;
+                var info = UI.Text(sub ?? "", 11.5, UI.Grey); info.TextTrimming = TextTrimming.CharacterEllipsis;
+                var row = new DockPanel();
+                DockPanel.SetDock(icon, Dock.Left); row.Children.Add(icon);
+                if (browse)
+                {
+                    // › looks inside the folder; the row itself moves the file there
+                    var into = UI.RoundButton("M9 6l6 6-6 6", "#2C2C2E", UI.Grey, 28, () => { moveDir = dir; ShowPicker(); }, "Choose a folder inside", false, 12);
+                    into.Margin = new Thickness(6, 0, 0, 0); DockPanel.SetDock(into, Dock.Right); row.Children.Add(into);
+                }
+                row.Children.Add(sub == null ? (UIElement)name : UI.Col(1, name, info));
+                var b = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(10, 7, 8, 7), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand, Child = row, ToolTip = UI.Tip("Move here") };
+                b.MouseEnter += (s, e) => b.Background = UI.Br("#161618");
+                b.MouseLeave += (s, e) => b.Background = Brushes.Transparent;
+                b.MouseLeftButtonUp += (s, e) => { e.Handled = true; MoveTo(dir); };
+                return b;
+            }
+            void MoveTo(string dir)
+            {
+                var from = movePath;
+                if (from == null || !File.Exists(from) || !Directory.Exists(dir)) { EndPick(); return; }
+                if (string.Equals(System.IO.Path.GetDirectoryName(from)?.TrimEnd('\\'), dir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) { EndPick(); return; }
+                // never overwrite: "photo.jpg" becomes "photo (2).jpg" if the name is taken
+                string baseName = System.IO.Path.GetFileNameWithoutExtension(from), ext = System.IO.Path.GetExtension(from), to = System.IO.Path.Combine(dir, System.IO.Path.GetFileName(from));
+                for (int n = 2; File.Exists(to) || Directory.Exists(to); n++) to = System.IO.Path.Combine(dir, $"{baseName} ({n}){ext}");
+                try
+                {
+                    File.Move(from, to);
+                    settings.DownloadMoveTargets.RemoveAll(t => string.Equals(t, dir, StringComparison.OrdinalIgnoreCase));
+                    settings.DownloadMoveTargets.Insert(0, dir);
+                    if (settings.DownloadMoveTargets.Count > 5) settings.DownloadMoveTargets.RemoveRange(5, settings.DownloadMoveTargets.Count - 5);
+                    settings.Save();
+                    movedNote = $"Moved to {System.IO.Path.GetFileName(dir.TrimEnd('\\'))}"; movedTo = to;
+                    if (string.Equals(savedPath, from, StringComparison.OrdinalIgnoreCase)) savedPath = to;
+                }
+                catch (Exception ex) { movedNote = ex is IOException ? "Couldn't move it: the file is in use" : "Couldn't move it"; movedTo = null; }
+                EndPick();
+            }
+            void ShowPicker()
+            {
+                picker.Children.Clear();
+                head.Visibility = active.Visibility = recent.Visibility = Visibility.Collapsed;
+                picker.Visibility = Visibility.Visible;
+                var back = UI.RoundButton(moveDir == null ? Glyph.Close : "M15 6l-6 6 6 6", "#2C2C2E", UI.Grey, 30,
+                    () => { if (moveDir == null) EndPick(); else { var up = System.IO.Path.GetDirectoryName(moveDir.TrimEnd('\\')); moveDir = up != null && up.Length > 3 ? up : null; ShowPicker(); } },
+                    moveDir == null ? "Cancel" : "Back", false, 12);
+                back.Margin = new Thickness(0, 0, 12, 0);
+                var t1 = UI.Text("Move to", 17, UI.White, true);
+                var t2 = UI.Text(System.IO.Path.GetFileName(movePath), 12, UI.Grey); t2.TextTrimming = TextTrimming.CharacterEllipsis;
+                var top = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+                DockPanel.SetDock(back, Dock.Left); top.Children.Add(back);
+                if (moveDir != null)
+                {
+                    var here = new Border { CornerRadius = new CornerRadius(14), Background = UI.Br(UI.Cyan), Padding = new Thickness(14, 6, 14, 6), Cursor = System.Windows.Input.Cursors.Hand, Child = UI.Text("Move here", 12, "#000000", true), VerticalAlignment = VerticalAlignment.Center };
+                    var target = moveDir; here.MouseLeftButtonUp += (s, e) => { e.Handled = true; MoveTo(target); };
+                    DockPanel.SetDock(here, Dock.Right); top.Children.Add(here);
+                    t1.Text = System.IO.Path.GetFileName(moveDir.TrimEnd('\\')) is var nm && nm.Length > 0 ? nm : moveDir;
+                    t2.Text = "Move " + System.IO.Path.GetFileName(movePath) + " here, or pick a folder inside";
+                }
+                top.Children.Add(UI.Col(1, t1, t2));
+                picker.Children.Add(top);
+                var rows = new StackPanel();
+                if (moveDir == null)
+                {
+                    var lastUsed = settings.DownloadMoveTargets.Where(Directory.Exists).Take(3).ToList();
+                    if (lastUsed.Count > 0)
+                    {
+                        var lab = UI.Text("Recent", 12, UI.Grey); lab.Margin = new Thickness(2, 0, 0, 4); rows.Children.Add(lab);
+                        foreach (var d in lastUsed) rows.Children.Add(FolderRow(d, System.IO.Path.GetFileName(d.TrimEnd('\\')), System.IO.Path.GetDirectoryName(d.TrimEnd('\\')), true));
+                        var lab2 = UI.Text("Places", 12, UI.Grey); lab2.Margin = new Thickness(2, 8, 0, 4); rows.Children.Add(lab2);
+                    }
+                    foreach (var (d, n) in new[] { (KnownFolders.Desktop, "Desktop"), (KnownFolders.Documents, "Documents"), (KnownFolders.Pictures, "Pictures"), (KnownFolders.Videos, "Videos"), (KnownFolders.Music, "Music") })
+                        if (Directory.Exists(d) && !lastUsed.Contains(d, StringComparer.OrdinalIgnoreCase)) rows.Children.Add(FolderRow(d, n, null, true));
+                    foreach (var drive in DriveInfo.GetDrives().Where(x => x.IsReady && x.DriveType != DriveType.CDRom))
+                        rows.Children.Add(FolderRow(drive.RootDirectory.FullName, string.IsNullOrEmpty(drive.VolumeLabel) ? $"Local Disk ({drive.Name.TrimEnd('\\')})" : $"{drive.VolumeLabel} ({drive.Name.TrimEnd('\\')})", Downloads.Size(drive.AvailableFreeSpace) + " free", true));
+                }
+                else
+                {
+                    try
+                    {
+                        var subs = new DirectoryInfo(moveDir).EnumerateDirectories("*", new EnumerationOptions { IgnoreInaccessible = true })
+                            .Where(d => (d.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0).OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase).Take(60).ToList();
+                        foreach (var d in subs) rows.Children.Add(FolderRow(d.FullName, d.Name, null, true));
+                        if (subs.Count == 0) { var none = UI.Text("No folders inside", 13, UI.Grey); none.HorizontalAlignment = HorizontalAlignment.Center; none.Margin = new Thickness(0, 14, 0, 14); rows.Children.Add(none); }
+                    }
+                    catch { }
+                }
+                picker.Children.Add(new ScrollViewer { Content = rows, MaxHeight = 330, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
+                Dispatcher.BeginInvoke(new Action(Relayout), DispatcherPriority.Loaded);
+            }
             clear.MouseLeftButtonUp += (s, e) =>
             {
                 e.Handled = true;
@@ -911,6 +1010,25 @@ namespace Island
                             fill.Width = cur.Total > 0 ? Math.Max(4, (ExpandedW - 36 - 28) * cur.Fraction) : 0;
                         });
                     }
+                    if (movedNote != null)
+                    {
+                        // "Moved to Documents" with Show, for a few seconds after a move
+                        var note = UI.Text(movedNote, 13, movedTo != null ? UI.Green : UI.Orange, true);
+                        var nrow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+                        if (movedTo != null)
+                        {
+                            var target = movedTo;
+                            var showIt = new Border { CornerRadius = new CornerRadius(12), Background = UI.Br("#2C2C2E"), Padding = new Thickness(12, 4, 12, 4), Cursor = System.Windows.Input.Cursors.Hand, Child = UI.Text("Show", 12, UI.White, true) };
+                            showIt.MouseLeftButtonUp += (s, e) => { e.Handled = true; Collapse(); FilesWindow.Open(System.IO.Path.GetDirectoryName(target), target); };
+                            DockPanel.SetDock(showIt, Dock.Right); nrow.Children.Add(showIt);
+                        }
+                        nrow.Children.Add(note);
+                        recent.Children.Add(new Border { CornerRadius = new CornerRadius(14), Background = UI.Br("#121214"), Padding = new Thickness(14, 9, 10, 9), Margin = new Thickness(0, 0, 0, 8), Child = nrow });
+                        var shown = movedNote;
+                        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+                        t.Tick += (s, e) => { t.Stop(); if (movedNote == shown) { movedNote = null; shape = null; refreshBody?.Invoke(); } };
+                        t.Start();
+                    }
                     var cleared = settings.DownloadsClearedAt;
                     var hidden = new HashSet<string>(settings.DownloadsHidden, StringComparer.OrdinalIgnoreCase);
                     var files = Downloads.Recent(5, cleared, hidden);
@@ -933,17 +1051,19 @@ namespace Island
                             if (settings.DownloadsHidden.Count > 200) settings.DownloadsHidden.RemoveAt(0);
                             settings.Save(); shape = null; refreshBody?.Invoke();
                         }, "Remove from list", false, 12);
-                        remove.Margin = new Thickness(6, 0, 0, 0); show.Margin = new Thickness(6, 0, 0, 0);
+                        var move = UI.RoundButton("M3 7h6l2 2h10v10H3zM12 12h5M15 10l2 2-2 2", "#2C2C2E", UI.Grey, 30, () => { movePath = path; moveDir = null; ShowPicker(); }, "Move to…");
+                        remove.Margin = new Thickness(6, 0, 0, 0); show.Margin = new Thickness(6, 0, 0, 0); move.Margin = new Thickness(6, 0, 0, 0);
                         var name = UI.Text(f.Name, 13, UI.White, true); name.TextTrimming = TextTrimming.CharacterEllipsis;
                         var row = new DockPanel();
-                        DockPanel.SetDock(icon, Dock.Left); DockPanel.SetDock(remove, Dock.Right); DockPanel.SetDock(show, Dock.Right);
-                        row.Children.Add(icon); row.Children.Add(remove); row.Children.Add(show); row.Children.Add(UI.Col(1, name, when));
+                        DockPanel.SetDock(icon, Dock.Left); DockPanel.SetDock(remove, Dock.Right); DockPanel.SetDock(show, Dock.Right); DockPanel.SetDock(move, Dock.Right);
+                        row.Children.Add(icon); row.Children.Add(remove); row.Children.Add(show); row.Children.Add(move); row.Children.Add(UI.Col(1, name, when));
                         var item = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(10, 7, 8, 7), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand, Child = row };
                         item.MouseEnter += (s, e) => item.Background = UI.Br("#161618");
                         item.MouseLeave += (s, e) => item.Background = Brushes.Transparent;
                         item.MouseLeftButtonUp += (s, e) => { e.Handled = true; Collapse(); ShellOps.Open(path); };
                         recent.Children.Add(item);
                     }
+                    if (Demo.Has("move") && !demoMoveShown && files.Count > 0) { demoMoveShown = true; var first = files[0].FullName; Dispatcher.BeginInvoke(new Action(() => { movePath = first; moveDir = null; ShowPicker(); }), DispatcherPriority.ApplicationIdle); }
                     if (ds.Count == 0 && files.Count == 0)
                     {
                         // empty: a small centred icon and two words
