@@ -92,7 +92,13 @@ namespace Island
             ccItem.Click += (s, e) => { Collapse(); ControlCentreRequested?.Invoke(); };
             menu.Items.Add(ccItem);
             menu.Items.Add(hideItem);
+            var backItem = new MenuItem { Header = "Put the island back" };
+            backItem.Click += (s, e) => PutBack();
+            menu.Opened += (s, e) => backItem.Visibility = settings.IslandX.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            menu.Items.Add(backItem);
             pill.ContextMenu = menu;
+            DragToMove();
+            if (settings.IslandX.HasValue && settings.IslandY.HasValue) { Left = settings.IslandX.Value; Top = settings.IslandY.Value; }
             pill.MouseEnter += BarEnter; pill.MouseLeave += BarLeave;
             pill.MouseEnter += (s, e) => collapseTimer.Stop();
             pill.MouseLeave += (s, e) => { if (expanded) collapseTimer.Start(); };
@@ -374,9 +380,57 @@ namespace Island
         /// Stay above everything, full-screen apps included.
         public void KeepOnTop() { var h = new WindowInteropHelper(this).Handle; if (h != IntPtr.Zero) Native.RaiseTopmost(h); }
 
+        // ---------- drag the island anywhere (its own spot, apart from the dock's) ----------
+        bool pressingIsland, movingIsland; Native.POINT islandStart; double islandL, islandT;
+
+        void DragToMove()
+        {
+            pill.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                if (expanded || kind == Kind.Toast) return;   // the open island's buttons and banners keep their clicks
+                Native.GetCursorPos(out islandStart); islandL = Left; islandT = Top;
+                pressingIsland = true; movingIsland = false;
+            };
+            pill.PreviewMouseMove += (s, e) =>
+            {
+                if (!pressingIsland) return;
+                if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) { pressingIsland = movingIsland = false; return; }
+                Native.GetCursorPos(out var p);
+                double scale = PresentationSource.FromVisual(this)?.CompositionTarget.TransformToDevice.M11 ?? 1;
+                double dx = (p.x - islandStart.x) / scale, dy = (p.y - islandStart.y) / scale;
+                if (!movingIsland)
+                {
+                    if (Math.Abs(dx) < 6 && Math.Abs(dy) < 6) return;
+                    movingIsland = true; pill.CaptureMouse(); pill.ToolTip = null;
+                }
+                Left = islandL + dx; Top = islandT + dy;
+            };
+            pill.PreviewMouseLeftButtonUp += (s, e) =>
+            {
+                if (!pressingIsland) return;
+                bool moved = movingIsland;
+                pressingIsland = movingIsland = false;
+                if (pill.IsMouseCaptured) pill.ReleaseMouseCapture();
+                if (!moved) return;
+                e.Handled = true;   // a drag isn't a click: don't open the island
+                double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop, vw = SystemParameters.VirtualScreenWidth, vh = SystemParameters.VirtualScreenHeight;
+                Left = Math.Max(vl - Width / 2 + 60, Math.Min(vl + vw - Width / 2 - 60, Left));
+                Top = Math.Max(vt - 4, Math.Min(vt + vh - 60, Top));
+                settings.IslandX = Left; settings.IslandY = Top; settings.Save();
+            };
+        }
+
+        /// "Put the island back": top centre of the main screen.
+        public void PutBack()
+        {
+            settings.IslandX = settings.IslandY = null; settings.Save();
+            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2; Top = 0;
+        }
+
         /// Follow the dock to another monitor: centred at the top of that screen.
         public void MoveToScreen(Monitors.Screen s)
         {
+            if (settings.IslandX.HasValue) return;   // dragged somewhere: it stays there
             var h = new WindowInteropHelper(this).Handle; if (h == IntPtr.Zero) return;
             void Put() { int w = (int)Math.Round(Width * s.Scale), ht = (int)Math.Round(Height * s.Scale); Monitors.Place(h, s.Bounds.Left + (s.Bounds.Width - w) / 2, s.Bounds.Top, w, ht); }
             Put(); Dispatcher.BeginInvoke(new Action(Put), System.Windows.Threading.DispatcherPriority.Background);

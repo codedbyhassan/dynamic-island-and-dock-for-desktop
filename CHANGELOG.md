@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Move the dock and the island anywhere**: drag the dock by its background (between or around the icons) and the island by its pill. Each moves on its own and stays where you leave it; a moved dock stays on screen with the clock beside it. Put either back from its right-click menu or Settings › Dock › Position.
 - Fixed: quick downloads (an image, a small PDF) finished before the app noticed them, so the island and the Save box never showed. New files in Downloads with the browser's "from the internet" mark now count.
 - **Island downloads: Move toâ€¦** Each finished download has a Move toâ€¦ button. Pick Desktop, Documents, Pictures, Videos, Music, a drive or a folder you used before; â€º looks inside a folder. Names are never overwritten ("photo (2).jpg"), and a "Moved to â€¦" note with Show appears for a few seconds.
 - **Files**: naming a new folder (or renaming) happens right on the item's row or tile inside the window, where it will sit once saved. List view shows Date modified and Size in their own columns. Pictures, videos and PDFs show their own picture as the icon in every view.

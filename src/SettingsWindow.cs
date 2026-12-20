@@ -17,7 +17,7 @@ namespace Island
     /// The app's own settings, in the same look as the Control Centre (replaces editing settings.json by hand).
     internal class SettingsWindow : Window
     {
-        public static Action TaskbarToggle, Quit, RestoreBanners;
+        public static Action TaskbarToggle, Quit, RestoreBanners, DockPutBack, IslandPutBack;
         public static Action<bool> ToastsToggled;
         static SettingsWindow open;
 
@@ -168,6 +168,12 @@ namespace Island
         {
             Heading("Dock", "Pinned apps and how the dock behaves.");
             Group(Toggle("Keep the dock on screen", "Off: it slides away and comes back when the mouse reaches the bottom edge.", !st.DockAutoHide, v => { st.DockAutoHide = !v; Save(); }));
+            Label("Position");
+            content.Children.Add(Note("Drag the dock by its background, or the island by its pill, to put each anywhere on the screen. They move separately and stay where you leave them."));
+            var putBack = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
+            var b1 = Button("Put the dock back", Glyph.Reset, () => DockPutBack?.Invoke()); b1.Margin = new Thickness(0, 0, 8, 8);
+            var b2 = Button("Put the island back", Glyph.Reset, () => IslandPutBack?.Invoke()); b2.Margin = new Thickness(0, 0, 8, 8);
+            putBack.Children.Add(b1); putBack.Children.Add(b2); content.Children.Add(putBack);
             Label("Pinned apps");
             var list = new StackPanel();
             void Fill()

@@ -189,6 +189,7 @@ namespace Island
                 settings.HideWindowsTaskbar = Taskbar.Hidden; settings.Save();
             };
             SettingsWindow.Quit = Quit;
+            SettingsWindow.DockPutBack = dock.PutBack; SettingsWindow.IslandPutBack = island.PutBack;
             SettingsWindow.ToastsToggled = on => { if (!on) notes.RestoreWindowsBanners(); };
             SettingsWindow.RestoreBanners = () => { settings.IslandToasts = false; settings.Save(); notes.RestoreWindowsBanners(); };
             SettingsWindow.TaskbarToggle = () =>

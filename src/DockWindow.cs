@@ -130,10 +130,11 @@ namespace Island
             clockPill.ToolTip = UI.Tip("Control Centre · right-click for options");
             clockPill.ContextMenu = PillMenu();
 
-            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 6) };
-            row.Children.Add(dock);
+            bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 6) };
+            bar.Children.Add(dock);
             root = new Grid { RenderTransform = slide };
-            root.Children.Add(row); root.Children.Add(clockPill);
+            root.Children.Add(bar); root.Children.Add(clockPill);
+            DragToMove();
 
             Content = root;
             edge.Tick += (s, e) => Prof.Time("dock.AutoHide (25/s)", AutoHide);
@@ -145,6 +146,7 @@ namespace Island
                 Native.MakeOverlay(hwnd);
                 Taskbar.Release(); // no reserved strip: maximised and full-screen windows get the whole screen
                 SetHidden(true, instant: true);
+                if (Floating) { ApplyFloating(true); PlaceFloating(); SetHidden(false, instant: true); }
                 WinKey.Start();
                 edge.Start();
                 // apps asking for attention (the taskbar would flash them orange): listen to the shell's window messages
@@ -209,6 +211,7 @@ namespace Island
         // ---------- auto-hide, like the Windows taskbar's ----------
         void AutoHide()
         {
+            if (Floating) { if (hidden) Reveal(); return; }   // dragged somewhere: it stays where you put it
             Native.GetCursorPos(out var pt);
             // several monitors: pushing the mouse to the bottom of another screen brings the dock (and the island) there
             if (screen.Handle == IntPtr.Zero) screen = Monitors.Primary;
@@ -236,6 +239,7 @@ namespace Island
         void MoveToScreen(Monitors.Screen s)
         {
             if (hwnd == IntPtr.Zero) return;
+            if (Floating) return;
             screen = s;
             int h = (int)Math.Round(Height * s.Scale);
             Monitors.Place(hwnd, s.Bounds.Left, s.Bounds.Bottom - h, s.Bounds.Width, h);
@@ -247,6 +251,105 @@ namespace Island
                 showUntil = DateTime.Now.AddSeconds(2); Reveal();
             }), System.Windows.Threading.DispatcherPriority.Background);
             ScreenChanged?.Invoke(s);
+        }
+
+        // ---------- drag the dock anywhere (by its background, between or around the icons) ----------
+        StackPanel bar;
+        bool Floating => settings.DockX.HasValue && settings.DockY.HasValue;
+        bool movingDock, pressingDock;
+        Native.POINT moveStart; double moveL, moveT;
+
+        void DragToMove()
+        {
+            dock.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                if (ItemAt(e.OriginalSource as DependencyObject) != null) return;   // icons keep their own clicks and reordering
+                Native.GetCursorPos(out moveStart); moveL = Left; moveT = Top;
+                pressingDock = true; movingDock = false;
+                dock.CaptureMouse(); e.Handled = true;
+            };
+            dock.PreviewMouseMove += (s, e) =>
+            {
+                if (!pressingDock) return;
+                if (e.LeftButton != MouseButtonState.Pressed) { EndMove(); return; }
+                Native.GetCursorPos(out var p);
+                double scale = PresentationSource.FromVisual(this)?.CompositionTarget.TransformToDevice.M11 ?? 1;
+                double dx = (p.x - moveStart.x) / scale, dy = (p.y - moveStart.y) / scale;
+                if (!movingDock)
+                {
+                    if (Math.Abs(dx) < 6 && Math.Abs(dy) < 6) return;
+                    movingDock = true;
+                    Magnify(null);
+                    if (!Floating)
+                    {
+                        // switch to the compact window (dock + clock side by side), keeping the dock where it is on screen
+                        var at = bar.PointToScreen(new Point(0, 0));
+                        ApplyFloating(true); UpdateLayout();
+                        moveL = at.X / scale - bar.Margin.Left; moveT = Top;
+                    }
+                }
+                Left = moveL + dx; Top = moveT + dy;
+                e.Handled = true;
+            };
+            dock.PreviewMouseLeftButtonUp += (s, e) => { if (pressingDock) { e.Handled = movingDock; EndMove(); } };
+            dock.LostMouseCapture += (s, e) => { if (pressingDock) EndMove(); };
+        }
+
+        void EndMove()
+        {
+            bool moved = movingDock;
+            pressingDock = movingDock = false;
+            if (dock.IsMouseCaptured) dock.ReleaseMouseCapture();
+            if (!moved) return;
+            Clamp();
+            settings.DockX = Left; settings.DockY = Top; settings.Save();
+        }
+
+        void Clamp()
+        {
+            double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop, vw = SystemParameters.VirtualScreenWidth, vh = SystemParameters.VirtualScreenHeight;
+            double w = ActualWidth > 0 ? ActualWidth : 400;
+            Left = Math.Max(vl - w + 120, Math.Min(vl + vw - 120, Left));
+            Top = Math.Max(vt - Height + 70, Math.Min(vt + vh - Height + 10, Top));
+        }
+
+        /// Dragged: a window just big enough for the dock with the clock beside it. Back home: full width at the bottom.
+        void ApplyFloating(bool on)
+        {
+            if (on)
+            {
+                if (clockPill.Parent == root) { root.Children.Remove(clockPill); bar.Children.Add(clockPill); }
+                clockPill.HorizontalAlignment = HorizontalAlignment.Left; clockPill.VerticalAlignment = VerticalAlignment.Center; clockPill.Margin = new Thickness(10, 0, 0, 0);
+                bar.HorizontalAlignment = HorizontalAlignment.Left; bar.Margin = new Thickness(8, 0, 8, 8);
+                SizeToContent = SizeToContent.Width;
+            }
+            else
+            {
+                if (clockPill.Parent == bar) { bar.Children.Remove(clockPill); root.Children.Add(clockPill); }
+                clockPill.HorizontalAlignment = HorizontalAlignment.Right; clockPill.VerticalAlignment = VerticalAlignment.Bottom; clockPill.Margin = new Thickness(0, 0, 12, 14);
+                bar.HorizontalAlignment = HorizontalAlignment.Center; bar.Margin = new Thickness(0, 0, 0, 6);
+                SizeToContent = SizeToContent.Manual;
+            }
+        }
+
+        void PlaceFloating() { Left = settings.DockX ?? Left; Top = settings.DockY ?? Top; Dispatcher.BeginInvoke(new Action(Clamp), DispatcherPriority.Loaded); }
+
+        /// "Put the dock back": the bottom of the main screen, as before.
+        public void PutBack()
+        {
+            settings.DockX = settings.DockY = null; settings.Save();
+            ApplyFloating(false);
+            Width = SystemParameters.PrimaryScreenWidth; Left = 0; Top = SystemParameters.PrimaryScreenHeight - Height;
+            screen = default; MoveToScreen(Monitors.Primary);
+            showUntil = DateTime.Now.AddSeconds(3); Reveal();
+        }
+
+        MenuItem PutBackItem(ContextMenu m)
+        {
+            var it = new MenuItem { Header = "Put the dock back" };
+            it.Click += (s, e) => PutBack();
+            m.Opened += (s, e) => it.Visibility = Floating ? Visibility.Visible : Visibility.Collapsed;
+            return it;
         }
 
         bool AnyMenuOpen => openMenus > 0 || picker.IsVisible;
@@ -340,6 +443,7 @@ namespace Island
             m.Items.Add(KeepOnScreenItem(m));
             m.Items.Add(WindowsIconsItem(m));
             m.Items.Add(FilesItem(m));
+            m.Items.Add(PutBackItem(m));
             var edit = new MenuItem { Header = "Settings…" };
             edit.Click += (s, e) => SettingsWindow.Open();
             m.Items.Add(edit);
@@ -352,6 +456,7 @@ namespace Island
             m.Items.Add(KeepOnScreenItem(m));
             m.Items.Add(WindowsIconsItem(m));
             m.Items.Add(FilesItem(m));
+            m.Items.Add(PutBackItem(m));
             var toastsItem = new MenuItem { Header = "Show notifications in the island", IsCheckable = true };
             toastsItem.Click += (s, e) => { settings.IslandToasts = toastsItem.IsChecked; settings.Save(); ToastsToggled?.Invoke(settings.IslandToasts); };
             m.Opened += (s, e) => toastsItem.IsChecked = settings.IslandToasts;

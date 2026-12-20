@@ -692,8 +692,17 @@ namespace Island
             // the top of the screen the dock is on (the dock can move to another monitor)
             Native.GetCursorPos(out var c); var scr = Monitors.At(c.x, c.y);
             double top = Monitors.Count > 1 ? scr.Bounds.Top / scr.Scale : SystemParameters.WorkArea.Top;
+            double bottom = Monitors.Count > 1 ? scr.Bounds.Bottom / scr.Scale : SystemParameters.WorkArea.Bottom;
+            double left = Monitors.Count > 1 ? scr.Bounds.Left / scr.Scale : SystemParameters.WorkArea.Left, right = Monitors.Count > 1 ? scr.Bounds.Right / scr.Scale : SystemParameters.WorkArea.Right;
+            Left = Math.Max(left + 8, Math.Min(right - W - 8, anchor.Right - W));
+            if (anchor.Top - top < 360)
+            {
+                // the dock was dragged near the top of the screen: open below it instead
+                MaxHeight = Math.Max(200, bottom - anchor.Bottom - 22);
+                Top = anchor.Bottom + 10;
+                return;
+            }
             MaxHeight = Math.Max(200, anchor.Top - top - 22);
-            Left = anchor.Right - W;
             Top = Math.Max(top + 12, anchor.Top - ActualHeight - 10);
         }
 
