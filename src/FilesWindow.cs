@@ -847,7 +847,8 @@ namespace Island
             int px = Settings.FilesView == "gallery" ? 256 : Settings.FilesView == "icons" ? 96 : 32;
             if (i.IsDir) { i.Icon = IconArt.Get(ArtFor(i.Path), px >= 96 ? 128 : 64); return; }
             i.Icon = FileIcons.Get(i.Path, px >= 96 ? 96 : 32);
-            if (px >= 96 && FileIcons.HasThumb(i.Path)) FileIcons.Thumb(i.Path, px, img => i.Icon = img);
+            // pictures, videos and PDFs show their own picture in every view, small ones too
+            if (FileIcons.HasThumb(i.Path)) FileIcons.Thumb(i.Path, px >= 96 ? px : 64, img => i.Icon = img);
         }
 
         static string ArtFor(string loc)
@@ -1068,7 +1069,8 @@ namespace Island
                     <TextBlock Text='{{Binding Sub}}' Foreground='{P.Sub}' FontSize='11' Margin='2,1,2,0' TextTrimming='CharacterEllipsis'/></StackPanel></DataTemplate>",
                 "list" => $@"<DataTemplate {ns}><DockPanel Height='34' Opacity='{{Binding Opacity}}'>
                     <Image DockPanel.Dock='Left' Source='{{Binding Icon}}' Width='22' Height='22' Margin='10,0,12,0' RenderOptions.BitmapScalingMode='HighQuality'/>
-                    <TextBlock DockPanel.Dock='Right' Text='{{Binding Sub}}' Foreground='{P.Sub}' FontSize='12' VerticalAlignment='Center' Margin='12,0,12,0'/>
+                    <TextBlock DockPanel.Dock='Right' Text='{{Binding SizeText}}' Foreground='{P.Sub}' FontSize='12' VerticalAlignment='Center' TextAlignment='Right' Width='84' Margin='12,0,14,0'/>
+                    <TextBlock DockPanel.Dock='Right' Text='{{Binding ModifiedText}}' Foreground='{P.Sub}' FontSize='12' VerticalAlignment='Center' Width='150' Margin='12,0,0,0' TextTrimming='CharacterEllipsis'/>
                     <TextBlock Text='{{Binding Display}}' Foreground='{P.Text}' FontSize='13' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/></DockPanel></DataTemplate>",
                 "details" => $@"<DataTemplate {ns}><Grid Height='32' Opacity='{{Binding Opacity}}'>
                     <Grid.ColumnDefinitions><ColumnDefinition Width='*'/><ColumnDefinition Width='{ColW(0)}'/><ColumnDefinition Width='{ColW(1)}'/><ColumnDefinition Width='{ColW(2)}'/></Grid.ColumnDefinitions>

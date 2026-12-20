@@ -160,6 +160,8 @@ namespace Island
                 {
                     if (vk == 0x41) act = () => panel.Toggle(dock.PillScreenRect());      // Win+A: Control Centre
                     else if (vk == 0x4E) act = island.ToggleNotifications;               // Win+N: notifications
+                    else if (vk == 0x52) act = RunBox.Toggle;                             // Win+R: our Run box
+                    else if (vk == 0x58) act = QuickLinkMenu.Toggle;                      // Win+X: quick links
                 }
                 else switch (vk)
                 {
@@ -201,6 +203,8 @@ namespace Island
             dock.Tick(); island.Tick();
             dock.Show(); island.Show();
             if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--show-panel") { panel.StayOpen = true; panel.Toggle(dock.PillScreenRect()); }
+            if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--run") app.Dispatcher.BeginInvoke(new Action(RunBox.Toggle), DispatcherPriority.ApplicationIdle);
+            if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--quick-links") app.Dispatcher.BeginInvoke(new Action(QuickLinkMenu.Toggle), DispatcherPriority.ApplicationIdle);
             if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--toast-test")
                 {
                     var demo = new Toast { App = "Island & Dock", Aumid = null, When = DateTime.Now, Title = "Notifications look like this", Body = "Click to open what it is about. Reply, use its buttons, or hover for more.", Attribution = "preview", AppIcon = Icons.Get("shell:AppsFolder\\Chrome", 64) };

@@ -67,6 +67,7 @@ namespace Island
                     case "batch": Pick(4); BatchRename(Selected); break;
                     case "ghost": Pick(3); ShowGhost(Selected); break;
                     case "toast": Pick(2); CopySel(true); break;
+                    case "newfolder": Settings.FilesView = "list"; Build(); Load(true); Dispatcher.BeginInvoke(new Action(NewFolder), DispatcherPriority.ApplicationIdle); break;
                     case "address": if (crumbs is DockPanel adp) { EditAddress(adp); if (adp.Children.Count > 0 && adp.Children[0] is TextBox tb) Dispatcher.BeginInvoke(new Action(() => { tb.Focus(); tb.Text = Here.TrimEnd('\\') + "\\"; tb.CaretIndex = tb.Text.Length; }), DispatcherPriority.Input); } break;
                     case "bigcopy": var big = items.FirstOrDefault(i => i.Name == "Holiday video.mp4"); var inv = items.FirstOrDefault(i => i.IsDir && i.Name == "Invoices"); if (big != null && inv != null) _ = Transfer(new[] { big.Path }, inv.Path, false); break;
                     case "conflict": var sub = items.FirstOrDefault(i => i.IsDir && i.Name == "Projects") ?? items.FirstOrDefault(i => i.IsDir); if (sub != null) _ = Transfer(files.Take(2).Select(i => i.Path), sub.Path, false); break;
@@ -700,17 +701,38 @@ namespace Island
                 Effect = Shadow(P.Dark ? 0.5 : 0.2, 22), Child = Col(ring, hint), Margin = new Thickness(14, 6, 14, 20),
                 Width = Math.Max(280, tile ? 280 : (container?.ActualWidth ?? 300) * 0.55)
             };
-            var pop = new Popup
+            // the editor sits inside the window, right on the item's row or tile (where the name will be once saved)
+            card.Margin = new Thickness(0);
+            var host = new Canvas { ClipToBounds = true };
+            host.Children.Add(card);
+            toastLayer?.Children.Add(host);
+            int tries = 0;
+            void Place()
             {
-                AllowsTransparency = true, StaysOpen = false, Child = card, PopupAnimation = PopupAnimation.Fade,
-                PlacementTarget = container ?? (UIElement)list, Placement = container != null ? PlacementMode.Relative : PlacementMode.Center
-            };
-            if (container != null)
-            {
-                double w = card.Width + 28;
-                pop.HorizontalOffset = tile ? (container.ActualWidth - w) / 2 : 24;
-                pop.VerticalOffset = tile ? container.ActualHeight - 56 : -12;
+                var c = list.ItemContainerGenerator.ContainerFromItem(it) as FrameworkElement;
+                if ((c == null || !c.IsVisible || PresentationSource.FromVisual(c) == null) && tries++ < 6)
+                { list.ScrollIntoView(it); Dispatcher.BeginInvoke(new Action(Place), DispatcherPriority.Background); return; }
+                if (c == null || toastLayer == null || !c.IsVisible) { Canvas.SetLeft(card, Math.Max(0, (toastLayer.ActualWidth - card.Width) / 2)); Canvas.SetTop(card, 120); return; }
+                var at = c.TransformToVisual(toastLayer).Transform(new Point(0, 0));
+                if (!tile) card.Width = Math.Max(280, Math.Min(520, c.ActualWidth * 0.55));
+                double x = tile ? at.X + (c.ActualWidth - card.Width) / 2 : at.X + 4;
+                double y = tile ? at.Y + c.ActualHeight - 52 : at.Y + (c.ActualHeight - 38) / 2;
+                x = Math.Max(8, Math.Min(toastLayer.ActualWidth - card.Width - 8, x));
+                y = Math.Max(8, Math.Min(toastLayer.ActualHeight - 80, y));
+                Canvas.SetLeft(card, x); Canvas.SetTop(card, y);
             }
+            card.Opacity = 0; Fade(card, 1, 120);
+            Place();
+            // clicking anywhere else saves, like File Explorer; scrolling or resizing keeps it on its item
+            bool done = false; EventHandler away = null; MouseButtonEventHandler outside = null; ScrollChangedEventHandler moved = null; SizeChangedEventHandler resized = null;
+            away = (s, e) => Finish(true);
+            outside = (s, e) => { if (!card.IsMouseOver) Finish(true); };
+            PreviewMouseDown += outside;
+            moved = (s, e) => Place();
+            list.AddHandler(ScrollViewer.ScrollChangedEvent, moved);
+            resized = (s, e) => Place();
+            SizeChanged += resized;
+            void CloseEditor() { Deactivated -= away; PreviewMouseDown -= outside; SizeChanged -= resized; list?.RemoveHandler(ScrollViewer.ScrollChangedEvent, moved); toastLayer?.Children.Remove(host); }
 
             void Check()
             {
@@ -721,12 +743,11 @@ namespace Island
             }
             box.TextChanged += (s, e) => Check();
 
-            bool done = false;
             async void Finish(bool apply, bool next = false)
             {
                 if (done) return; done = true;
                 var n = box.Text.Trim();
-                pop.IsOpen = false;
+                CloseEditor();
                 if (apply && n != it.Name && NameProblem(n, it) == null)
                 {
                     if (!it.IsDir && !string.Equals(System.IO.Path.GetExtension(n), it.Ext, StringComparison.OrdinalIgnoreCase))
@@ -764,9 +785,9 @@ namespace Island
                 else if (e.Key == Key.Escape) { Finish(false); e.Handled = true; }
                 else if (e.Key == Key.Tab) { Finish(true, true); e.Handled = true; }
             };
-            pop.Closed += (s, e) => Finish(true);
-            pop.IsOpen = true;
+            Deactivated += away;
             box.Focus(); Keyboard.Focus(box);
+            Dispatcher.BeginInvoke(new Action(() => { box.Focus(); Keyboard.Focus(box); }), DispatcherPriority.Input);
             int dot = it.IsDir ? -1 : it.Name.LastIndexOf('.');
             box.Select(0, dot > 0 ? dot : it.Name.Length);
         }

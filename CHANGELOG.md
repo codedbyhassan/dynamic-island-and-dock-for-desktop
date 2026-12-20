@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Files**: naming a new folder (or renaming) happens right on the item's row or tile inside the window, where it will sit once saved. List view shows Date modified and Size in their own columns. Pictures, videos and PDFs show their own picture as the icon in every view.
+- **Run box** (Win+R) and **quick links menu** (Win+X) in the island's style, replacing Windows' old ones while "Replace Windows flyouts" is on. The Run box suggests past commands, apps and paths; Ctrl+Shift+Enter runs as administrator.
 - **Files**: typing a path in the address bar suggests matching folders (↑/↓ to pick, Tab to complete, Enter or click to go).
 - **Several monitors**: push the mouse to the bottom of any screen and the dock moves there; the island and Control Centre follow it.
 - **Files**: copies (and moves to another drive) show real progress in a new card: percent done, a segmented bar, files or size done, speed, time left, and a ⋯ menu to pause, resume or cancel. Details view columns can be resized by dragging; tabs can be dragged to reorder, or out of the window to open in their own window.
