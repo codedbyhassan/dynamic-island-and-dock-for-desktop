@@ -60,7 +60,7 @@ namespace Island
             foreach (var gone in Active.Where(a => !list.Any(x => x.Partial == a.Partial)))
             {
                 last.Remove(gone.Partial);
-                if (gone.Partial.StartsWith("idm:")) { if (gone.Target != null && File.Exists(gone.Target)) Finished?.Invoke(gone.Target); continue; }
+                if (gone.Partial.StartsWith("idm:")) { if (gone.Target != null && File.Exists(gone.Target)) Report(gone.Target); continue; }
                 string final = gone.Target ?? Path.Combine(Folder, gone.Name);
                 if (!File.Exists(final))
                 {
@@ -68,9 +68,80 @@ namespace Island
                     var guess = Path.Combine(Folder, Path.GetFileNameWithoutExtension(gone.Partial));
                     final = File.Exists(guess) ? guess : null;
                 }
-                if (final != null) Finished?.Invoke(final);
+                if (final != null) Report(final);
             }
             Active = list;
+            WatchFolder();
+            CheckArrivals();
+        }
+
+        // ---------- downloads too quick to see ----------
+        // A small file (an image, a PDF) is done in well under a second, before the check above ever sees its
+        // .crdownload. So we also watch Downloads for new files. Only ones carrying the browser's "came from the
+        // internet" mark (the Zone.Identifier stream Chrome, Edge, Firefox and IDM add) count, so files you
+        // copy or save into Downloads yourself don't set it off.
+        static FileSystemWatcher watcher;
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> arrivals = new System.Collections.Concurrent.ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, DateTime> reported = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, DateTime> ignored = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        /// Our own Save box moving a file into Downloads shouldn't count as a new download.
+        public static void Ignore(string path) { lock (ignored) ignored[path] = DateTime.Now; }
+
+        static void Report(string path)
+        {
+            lock (reported)
+            {
+                foreach (var k in reported.Where(kv => (DateTime.Now - kv.Value).TotalMinutes > 10).Select(kv => kv.Key).ToList()) reported.Remove(k);
+                if (reported.ContainsKey(path)) return;
+                reported[path] = DateTime.Now;
+            }
+            arrivals.TryRemove(path, out _);
+            Finished?.Invoke(path);
+        }
+
+        static void WatchFolder()
+        {
+            if (watcher != null || Demo.Home != null || !Directory.Exists(Folder)) return;
+            try
+            {
+                watcher = new FileSystemWatcher(Folder) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName };
+                watcher.Created += (s, e) => Arrived(e.FullPath);
+                watcher.Renamed += (s, e) => Arrived(e.FullPath);   // Chrome: x.crdownload → x.jpg
+                watcher.EnableRaisingEvents = true;
+            }
+            catch { watcher = null; }
+        }
+
+        static void Arrived(string p)
+        {
+            var ext = Path.GetExtension(p).ToLowerInvariant();
+            if (PartialExt.Contains(ext) || ext == ".tmp" || ext == ".ini" || Path.GetFileName(p).StartsWith("~$") || Path.GetFileName(p).StartsWith(".")) return;
+            // Downloads itself or one folder down (IDM's Compressed, Video, …)
+            var parent = Path.GetDirectoryName(p);
+            if (!string.Equals(parent, Folder, StringComparison.OrdinalIgnoreCase) && !string.Equals(Path.GetDirectoryName(parent), Folder, StringComparison.OrdinalIgnoreCase)) return;
+            arrivals[p] = DateTime.Now;
+        }
+
+        /// Runs with the 1-second update: a new file counts once it's settled and carries the internet mark.
+        static void CheckArrivals()
+        {
+            foreach (var kv in arrivals.ToArray())
+            {
+                var p = kv.Key; var age = (DateTime.Now - kv.Value).TotalSeconds;
+                if (age > 20 || !File.Exists(p)) { arrivals.TryRemove(p, out _); continue; }
+                lock (ignored)
+                {
+                    foreach (var k in ignored.Where(x => (DateTime.Now - x.Value).TotalSeconds > 30).Select(x => x.Key).ToList()) ignored.Remove(k);
+                    if (ignored.ContainsKey(p)) { arrivals.TryRemove(p, out _); continue; }
+                }
+                if (age < 0.8) continue;   // let the browser finish writing and add its mark
+                bool marked = false, free = false;
+                try { marked = File.Exists(p + ":Zone.Identifier"); } catch { }
+                if (!marked) { if (age > 6) arrivals.TryRemove(p, out _); continue; }
+                try { using (new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read)) free = true; } catch { }
+                if (free) Report(p);
+            }
         }
 
         // ---------- Internet Download Manager ----------

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: quick downloads (an image, a small PDF) finished before the app noticed them, so the island and the Save box never showed. New files in Downloads with the browser's "from the internet" mark now count.
 - **Island downloads: Move toâ€¦** Each finished download has a Move toâ€¦ button. Pick Desktop, Documents, Pictures, Videos, Music, a drive or a folder you used before; â€º looks inside a folder. Names are never overwritten ("photo (2).jpg"), and a "Moved to â€¦" note with Show appears for a few seconds.
 - **Files**: naming a new folder (or renaming) happens right on the item's row or tile inside the window, where it will sit once saved. List view shows Date modified and Size in their own columns. Pictures, videos and PDFs show their own picture as the icon in every view.
 - **Run box** (Win+R) and **quick links menu** (Win+X) in the island's style, replacing Windows' old ones while "Replace Windows flyouts" is on. The Run box suggests past commands, apps and paths; Ctrl+Shift+Enter runs as administrator.

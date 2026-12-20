@@ -346,7 +346,7 @@ namespace Island
             string error = null;
             await Task.Run(() =>
             {
-                try { File.Move(source, to, replace); }
+                try { Downloads.Ignore(to); File.Move(source, to, replace); }
                 catch (IOException) { error = "The file is in use or there isn't enough space. Close the app using it and try again."; }
                 catch (UnauthorizedAccessException) { error = "Windows won't let us save here. Pick another folder."; }
                 catch (Exception ex) { error = ex.Message; }
