@@ -213,6 +213,7 @@ namespace Island
                 Toggle("Show file extensions", "Like .pdf and .jpg after the name.", st.FilesExtensions, v => { st.FilesExtensions = v; Save(); }),
                 Toggle("Show hidden files", "Files and folders Windows marks as hidden.", st.FilesHidden, v => { st.FilesHidden = v; Save(); }),
                 Toggle("Details pane", "Show the selected item's details on the right.", st.FilesDetailsPane, v => { st.FilesDetailsPane = v; Save(); }));
+            Group(Toggle("Ask where to save downloads", "When a download finishes, choose its name and folder in the island's Save box. Turn off \"Ask where to save each file\" in your browser so you don't get two.", st.AskWhereToSave, v => { st.AskWhereToSave = v; Save(); }));
             Label("Look");
             Group(
                 Choice("Style", new[] { ("dashboard", "Dashboard"), ("midnight", "Midnight"), ("minimal", "Minimal") }, st.FilesStyle, v => { st.FilesStyle = v; Save(); }),

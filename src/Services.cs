@@ -570,6 +570,7 @@ namespace Island
         public DateTime DownloadsClearedAt { get; set; }        // the island's Downloads list shows only what came after this
         public List<string> DownloadsHidden { get; set; } = new List<string>();   // downloads taken off the island's list one by one
         public List<string> DownloadMoveTargets { get; set; } = new List<string>();   // folders downloads were moved to from the island, newest first
+        public bool AskWhereToSave { get; set; } = true;   // open our Save dialog when a download finishes (turn off "Ask where to save" in the browser)
         public string FilesDownloadsSort { get; set; } = "modified"; public bool FilesDownloadsSortDesc { get; set; }
         public bool FilesHidden { get; set; }
         public bool FilesExtensions { get; set; } = true;
